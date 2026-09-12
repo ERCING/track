@@ -1,0 +1,1221 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import MapCanvas from './components/MapCanvas.jsx'
+import PointPanel from './components/PointPanel.jsx'
+import PointList from './components/PointList.jsx'
+import TrackList from './components/TrackList.jsx'
+import ShapeSwatch from './components/ShapeSwatch.jsx'
+import SavePanel from './components/SavePanel.jsx'
+import BdeckPanel from './components/BdeckPanel.jsx'
+import { useHistory } from './hooks/useHistory.js'
+import { createBackground, loadBasemap } from './lib/basemap.js'
+import {
+  ALL_BASINS,
+  BASINS,
+  basinName,
+  clipStormsToBasin,
+  countByBasin,
+  pointsBounds,
+} from './lib/basins.js'
+import { formatBdeck, parseBdeck } from './lib/bdeck.js'
+import { renderScene } from './lib/draw.js'
+import {
+  DEFAULT_INTENSITY,
+  DEFAULT_TYPE,
+  INTENSITY_ORDER,
+  TYPE_ORDER,
+  createPoint,
+  intensityMeta,
+  typeMeta,
+  windForIntensity,
+} from './lib/storm.js'
+import { addHours, latestSynopticTime } from './lib/time.js'
+import { clamp, constrainView, createViewport, wrapLon } from './lib/projection.js'
+import {
+  createStorm,
+  downloadBlob,
+  downloadText,
+  listSaves,
+  loadLocal,
+  parseProject,
+  readSave,
+  removeSave,
+  safeFileName,
+  saveLocal,
+  serializeProject,
+  timestampSlug,
+  toCsv,
+  writeSave,
+} from './lib/project.js'
+
+/** 初始视野：覆盖西北太平洋主体（约 74°E ~ 192°E、-10°N ~ 52°N） */
+function defaultView() {
+  const width = Math.max(640, window.innerWidth - 372)
+  const height = Math.max(420, window.innerHeight - 64)
+  return constrainView(
+    { centerLon: 133, centerLat: 21, scale: Math.min(width / 118, height / 62) },
+    width,
+    height,
+  )
+}
+
+const PNG_WIDTHS = [1600, 2400, 3200, 4000]
+
+function draftForNew({ lat, lon, time }) {
+  const wind = windForIntensity(DEFAULT_INTENSITY)
+  return {
+    lat: lat.toFixed(1),
+    lon: lon.toFixed(1),
+    time,
+    type: DEFAULT_TYPE,
+    intensity: DEFAULT_INTENSITY,
+    pressure: '',
+    wind: wind == null ? '' : String(wind),
+    note: '',
+  }
+}
+
+function draftFromPoint(point) {
+  return {
+    lat: String(point.lat),
+    lon: String(point.lon),
+    time: point.time || '',
+    type: point.type,
+    intensity: point.intensity,
+    pressure: point.pressure == null ? '' : String(point.pressure),
+    wind: point.wind == null ? '' : String(point.wind),
+    note: point.note || '',
+  }
+}
+
+export default function App() {
+  const stormHistory = useHistory([])
+  const storms = stormHistory.state
+  const { commit: commitStorms, set: setStorms, mark: markStorms, undo, redo } = stormHistory
+
+  const [activeStormId, setActiveStormId] = useState(null)
+  const [view, setView] = useState(defaultView)
+  const [basemap, setBasemap] = useState(null)
+  const [basemapError, setBasemapError] = useState(null)
+  const [background, setBackground] = useState(null)
+  const [backgroundTick, setBackgroundTick] = useState(0)
+  const [mode, setMode] = useState('satellite')
+  const [selectedId, setSelectedId] = useState(null)
+  const [pending, setPending] = useState(null)
+  const [editing, setEditing] = useState(null)
+  const [notice, setNotice] = useState(null)
+  const [pngWidth, setPngWidth] = useState(2400)
+  // 导出范围：全部（按当前视野）或某个洋区（按该洋区自动取景并截断跨洋区路径）
+  const [exportBasin, setExportBasin] = useState(ALL_BASINS)
+  const [saves, setSaves] = useState(() => listSaves())
+  const [activeSave, setActiveSave] = useState(null)
+  const [savePanelOpen, setSavePanelOpen] = useState(false)
+  // 正在用 b-deck 文本编辑的路径 id
+  const [bdeckEditId, setBdeckEditId] = useState(null)
+  const [excludedIds, setExcludedIds] = useState(() => new Set())
+  const [display, setDisplay] = useState({
+    showGrid: true,
+    showTrackNames: false,
+    showTitle: false,
+    showLegend: false,
+    showLabels: false,
+  })
+
+  const mapSizeRef = useRef({ width: 1000, height: 700 })
+  const fileInputRef = useRef(null)
+  const bdeckInputRef = useRef(null)
+
+  const activeStorm = useMemo(
+    () => storms.find((storm) => storm.id === activeStormId) || storms[0] || null,
+    [storms, activeStormId],
+  )
+  const activeId = activeStorm ? activeStorm.id : null
+
+  /* ------------------------------------------------------------ 资源加载 */
+
+  useEffect(() => {
+    let alive = true
+    loadBasemap()
+      .then((data) => {
+        if (alive) setBasemap(data)
+      })
+      .catch((error) => {
+        if (alive) setBasemapError(error?.message || String(error))
+      })
+    const store = createBackground()
+    setBackground(store)
+    const unsubscribe = store.subscribe(() => setBackgroundTick((tick) => tick + 1))
+    store.warmup().catch(() => {
+      if (!alive) return
+      setMode('vector')
+      setNotice({ text: '卫星背景图未能加载，已切换到矢量底图' })
+    })
+    return () => {
+      alive = false
+      unsubscribe()
+    }
+  }, [])
+
+  useEffect(() => {
+    const local = loadLocal()
+    if (!local) return
+    stormHistory.reset(local.storms)
+    setActiveStormId(local.storms[0]?.id || null)
+    if (local.view) {
+      setView(constrainView(local.view, mapSizeRef.current.width, mapSizeRef.current.height))
+    }
+    // 仅在首次挂载时恢复本地草稿
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      saveLocal(serializeProject(storms, view))
+    }, 400)
+    return () => clearTimeout(timer)
+  }, [storms, view])
+
+  useEffect(() => {
+    if (!notice) return
+    const timer = setTimeout(() => setNotice(null), notice.action ? 6000 : 3000)
+    return () => clearTimeout(timer)
+  }, [notice])
+
+  /* -------------------------------------------------------------- 工具 */
+
+  const findPoint = useCallback(
+    (pointId) => {
+      for (const storm of storms) {
+        const point = storm.points.find((item) => item.id === pointId)
+        if (point) return { storm, point }
+      }
+      return null
+    },
+    [storms],
+  )
+
+  const patchStorm = useCallback(
+    (stormId, updater) => {
+      commitStorms((prev) => prev.map((storm) => (storm.id === stormId ? updater(storm) : storm)))
+    },
+    [commitStorms],
+  )
+
+  /** 改某个报点的字段（详情卡片里直接改气压 / 风速），记入撤销历史 */
+  const updatePoint = useCallback(
+    (pointId, changes) => {
+      const found = findPoint(pointId)
+      if (!found) return
+      patchStorm(found.storm.id, (storm) => ({
+        ...storm,
+        points: storm.points.map((item) => (item.id === pointId ? { ...item, ...changes } : item)),
+      }))
+    },
+    [findPoint, patchStorm],
+  )
+
+  const nextTime = useCallback(() => {
+    const points = activeStorm ? activeStorm.points : []
+    if (!points.length) return latestSynopticTime()
+    const last = points[points.length - 1].time
+    return last ? addHours(last, 6) : latestSynopticTime()
+  }, [activeStorm])
+
+  const handleViewChange = useCallback((next) => setView(next), [])
+  const handleSizeChange = useCallback((size) => {
+    mapSizeRef.current = size
+  }, [])
+
+  /* ------------------------------------------------------------ 报点操作 */
+
+  const handleMapClick = useCallback(
+    ({ lat, lon }) => {
+      setSelectedId(null)
+      setEditing(null)
+      setPending(draftForNew({ lat, lon, time: nextTime() }))
+    },
+    [nextTime],
+  )
+
+  const handleSelect = useCallback(
+    (pointId) => {
+      setSelectedId(pointId)
+      const found = findPoint(pointId)
+      if (found) setActiveStormId(found.storm.id)
+    },
+    [findPoint],
+  )
+
+  const openEditor = useCallback(
+    (pointId) => {
+      const found = findPoint(pointId)
+      if (!found) return
+      setActiveStormId(found.storm.id)
+      setSelectedId(pointId)
+      setPending(null)
+      setEditing({ id: pointId, draft: draftFromPoint(found.point) })
+    },
+    [findPoint],
+  )
+
+  const handleMovePoint = useCallback(
+    (pointId, lat, lon) => {
+      const next = { lat: Number(lat.toFixed(1)), lon: Number(wrapLon(lon, 0).toFixed(1)) }
+      setStorms((prev) =>
+        prev.map((storm) =>
+          storm.points.some((item) => item.id === pointId)
+            ? {
+                ...storm,
+                points: storm.points.map((item) => (item.id === pointId ? { ...item, ...next } : item)),
+              }
+            : storm,
+        ),
+      )
+    },
+    [setStorms],
+  )
+
+  const handleDragStart = useCallback(() => markStorms(), [markStorms])
+
+  const submitNewPoint = useCallback(
+    (values) => {
+      const point = createPoint(values)
+      if (activeId) {
+        patchStorm(activeId, (storm) => ({ ...storm, points: [...storm.points, point] }))
+        setNotice({ text: `已添加第 ${(activeStorm?.points.length || 0) + 1} 个报点` })
+      } else {
+        const storm = { ...createStorm({ name: '', season: String(new Date().getUTCFullYear()) }), points: [point] }
+        commitStorms((prev) => [...prev, storm])
+        setActiveStormId(storm.id)
+        setNotice({ text: '已自动创建一条新路径并添加报点' })
+      }
+      setPending(null)
+      setSelectedId(point.id)
+    },
+    [activeId, activeStorm, commitStorms, patchStorm],
+  )
+
+  const submitEdit = useCallback(
+    (values) => {
+      if (!editing) return
+      const found = findPoint(editing.id)
+      if (!found) return
+      patchStorm(found.storm.id, (storm) => ({
+        ...storm,
+        points: storm.points.map((item) => (item.id === editing.id ? { ...item, ...values } : item)),
+      }))
+      setEditing(null)
+      setNotice({ text: '已保存该报点的修改' })
+    },
+    [editing, findPoint, patchStorm],
+  )
+
+  const deletePoint = useCallback(
+    (pointId) => {
+      commitStorms((prev) =>
+        prev.map((storm) => ({
+          ...storm,
+          points: storm.points.filter((item) => item.id !== pointId),
+        })),
+      )
+      setSelectedId((current) => (current === pointId ? null : current))
+      setEditing((current) => (current && current.id === pointId ? null : current))
+      setNotice({ text: '已删除 1 个报点', action: { label: '撤销', run: undo } })
+    },
+    [commitStorms, undo],
+  )
+
+  const clearActiveTrack = useCallback(() => {
+    if (!activeId) return
+    const count = activeStorm?.points.length || 0
+    if (!count) return
+    const name = activeStorm?.name || '未命名路径'
+    if (!window.confirm(`确定清空「${name}」的 ${count} 个报点吗？清空后仍可用「撤销」恢复。`)) return
+    patchStorm(activeId, (storm) => ({ ...storm, points: [] }))
+    setSelectedId(null)
+    setEditing(null)
+    setPending(null)
+    setNotice({ text: `已清空「${name}」的 ${count} 个报点`, action: { label: '撤销', run: undo } })
+  }, [activeId, activeStorm, patchStorm, undo])
+
+  const sortByTime = useCallback(() => {
+    if (!activeId) return
+    patchStorm(activeId, (storm) => ({
+      ...storm,
+      points: [...storm.points].sort((a, b) => String(a.time || '').localeCompare(String(b.time || ''))),
+    }))
+    setNotice({ text: '已按报点时间重新排序' })
+  }, [activeId, patchStorm])
+
+  /* ------------------------------------------------------------ 路径操作 */
+
+  const addTrack = useCallback(() => {
+    const storm = createStorm({ name: '', season: String(new Date().getUTCFullYear()) })
+    commitStorms((prev) => [...prev, storm])
+    setActiveStormId(storm.id)
+    setSelectedId(null)
+    setEditing(null)
+    setPending(null)
+    setNotice({ text: `已新建第 ${storms.length + 1} 条路径，接下来点击地图即为该路径报点` })
+  }, [commitStorms, storms.length])
+
+  const removeTrack = useCallback(
+    (stormId) => {
+      const target = storms.find((storm) => storm.id === stormId)
+      if (!target) return
+      const name = target.name || '未命名路径'
+      if (!window.confirm(`确定删除路径「${name}」（${target.points.length} 个报点）吗？删除后可用「撤销」恢复。`)) return
+      const remaining = storms.filter((storm) => storm.id !== stormId)
+      commitStorms(remaining)
+      if (activeId === stormId) setActiveStormId(remaining[0]?.id || null)
+      setSelectedId(null)
+      setEditing(null)
+      setPending(null)
+      setNotice({ text: `已删除路径「${name}」`, action: { label: '撤销', run: undo } })
+    },
+    [activeId, commitStorms, storms, undo],
+  )
+
+  const renameActive = useCallback(
+    (changes) => {
+      if (!activeId) return
+      setStorms((prev) => prev.map((storm) => (storm.id === activeId ? { ...storm, ...changes } : storm)))
+    },
+    [activeId, setStorms],
+  )
+
+  const newProject = useCallback(() => {
+    const total = storms.reduce((sum, storm) => sum + storm.points.length, 0)
+    if (total) {
+      const ok = window.confirm(
+        `当前有 ${storms.length} 条路径、共 ${total} 个报点，新建将清空全部内容（可用「撤销」恢复）。是否继续？`,
+      )
+      if (!ok) return
+    }
+    commitStorms([])
+    setActiveStormId(null)
+    setSelectedId(null)
+    setEditing(null)
+    setPending(null)
+    setExcludedIds(new Set())
+    setView(defaultView())
+    setNotice({ text: '已新建空白工程' })
+  }, [commitStorms, storms])
+
+  const fitToTrack = useCallback(() => {
+    const scope = activeStorm && activeStorm.points.length ? activeStorm : storms.find((s) => s.points.length)
+    const points = scope ? scope.points : []
+    if (!points.length) {
+      setNotice({ text: '还没有报点，无法适配范围' })
+      return
+    }
+    const refLon = points[0].lon
+    let minLon = Infinity
+    let maxLon = -Infinity
+    let minLat = Infinity
+    let maxLat = -Infinity
+    for (const point of points) {
+      const lon = wrapLon(point.lon, refLon)
+      if (lon < minLon) minLon = lon
+      if (lon > maxLon) maxLon = lon
+      if (point.lat < minLat) minLat = point.lat
+      if (point.lat > maxLat) maxLat = point.lat
+    }
+    const { width, height } = mapSizeRef.current
+    const lonSpan = Math.max(maxLon - minLon, 10)
+    const latSpan = Math.max(maxLat - minLat, 10)
+    const scale = clamp(Math.min(width / (lonSpan * 1.35), height / (latSpan * 1.6)), 1, 120)
+    setView(
+      constrainView(
+        { centerLon: (minLon + maxLon) / 2, centerLat: (minLat + maxLat) / 2, scale },
+        width,
+        height,
+      ),
+    )
+  }, [activeStorm, storms])
+
+  /* -------------------------------------------------------------- 导出 */
+
+  const exportStormIds = useMemo(
+    () => storms.filter((storm) => !excludedIds.has(storm.id)).map((storm) => storm.id),
+    [storms, excludedIds],
+  )
+
+  // 导出用路径集合：先按勾选过滤，再按洋区裁剪（跨洋区的路径在边界处截断）
+  const exportStorms = useMemo(
+    () => clipStormsToBasin(storms.filter((storm) => !excludedIds.has(storm.id)), exportBasin),
+    [storms, excludedIds, exportBasin],
+  )
+
+  const basinCounts = useMemo(
+    () => countByBasin(storms.filter((storm) => !excludedIds.has(storm.id))),
+    [storms, excludedIds],
+  )
+
+  /** 洋区导出时把镜头自动框到该洋区的报点范围 */
+  const fitBasinView = useCallback((list, width, height) => {
+    const bounds = pointsBounds(list)
+    if (!bounds) return null
+    const lonSpan = Math.max(bounds.lonMax - bounds.lonMin, 10)
+    const latSpan = Math.max(bounds.latMax - bounds.latMin, 10)
+    const scale = clamp(Math.min(width / (lonSpan * 1.3), height / (latSpan * 1.5)), 0.5, 120)
+    return constrainView(
+      {
+        centerLon: (bounds.lonMin + bounds.lonMax) / 2,
+        centerLat: (bounds.latMin + bounds.latMax) / 2,
+        scale,
+      },
+      width,
+      height,
+    )
+  }, [])
+
+  const toggleExportTrack = useCallback((stormId) => {
+    setExcludedIds((prev) => {
+      const next = new Set(prev)
+      if (next.has(stormId)) next.delete(stormId)
+      else next.add(stormId)
+      return next
+    })
+  }, [])
+
+  const setAllExportTracks = useCallback(
+    (include) => {
+      setExcludedIds(include ? new Set() : new Set(storms.map((storm) => storm.id)))
+    },
+    [storms],
+  )
+
+  const exportPng = useCallback(async () => {
+    if (!basemap) {
+      setNotice({ text: '底图尚未加载完成，请稍候再导出' })
+      return
+    }
+    const selected = exportStorms
+    const pointCount = selected.reduce((sum, storm) => sum + storm.points.length, 0)
+    if (!pointCount) {
+      setNotice({
+        text: exportBasin === ALL_BASINS
+          ? '所选路径中没有报点，无法导出图片'
+          : `${basinName(exportBasin)}内没有报点，无法导出图片`,
+      })
+      return
+    }
+    const { width, height } = mapSizeRef.current
+    if (!width || !height) {
+      setNotice({ text: '地图尚未就绪，请稍候再导出' })
+      return
+    }
+    // 全部：沿用当前地图视野；指定洋区：自动框到该洋区的报点范围
+    const frame = exportBasin === ALL_BASINS ? view : fitBasinView(selected, width, height)
+    if (!frame) {
+      setNotice({ text: '无法确定该洋区的范围，请稍候再导出' })
+      return
+    }
+    const factor = pngWidth / width
+    // 导出要清晰：等待目标分辨率层级就绪，而不是退回低清层级
+    const bgImage = background ? await background.ensure(factor * frame.scale) : null
+    const outWidth = Math.round(width * factor)
+    const outHeight = Math.round(height * factor)
+    const canvas = document.createElement('canvas')
+    canvas.width = outWidth
+    canvas.height = outHeight
+    const ctx = canvas.getContext('2d')
+    const vp = createViewport({
+      width: outWidth,
+      height: outHeight,
+      centerLon: frame.centerLon,
+      centerLat: frame.centerLat,
+      scale: frame.scale * factor,
+      uiScale: frame.scale,
+    })
+    renderScene(ctx, {
+      vp,
+      basemap,
+      storms: selected,
+      ui: { ...display, selectedId: null, pending: null, hoverId: null },
+      mode,
+      backgroundImage: bgImage,
+    })
+    canvas.toBlob((blob) => {
+      if (!blob) {
+        setNotice({ text: '图片生成失败，请重试' })
+        return
+      }
+      const scope = exportBasin === ALL_BASINS ? '' : `_${basinName(exportBasin)}`
+      const base = selected.length === 1 ? selected[0].name : '台风路径'
+      downloadBlob(`${safeFileName(`${base}${scope}`, '台风路径')}_${timestampSlug()}.png`, blob)
+      setNotice({
+        text: `已导出 ${outWidth}×${outHeight} 像素 PNG（${exportBasin === ALL_BASINS ? '全部' : basinName(exportBasin)} · ${selected.length} 条路径）`,
+      })
+    }, 'image/png')
+  }, [background, basemap, display, exportBasin, exportStorms, fitBasinView, mode, pngWidth, view])
+
+  const exportCsv = useCallback(() => {
+    const rows = exportStorms.map((storm) => ({ storm, points: storm.points }))
+    const pointCount = rows.reduce((sum, row) => sum + row.points.length, 0)
+    if (!pointCount) {
+      setNotice({
+        text: exportBasin === ALL_BASINS
+          ? '所选路径中没有报点，无法导出坐标'
+          : `${basinName(exportBasin)}内没有报点，无法导出坐标`,
+      })
+      return
+    }
+    const scope = exportBasin === ALL_BASINS ? '' : `_${basinName(exportBasin)}`
+    const base = rows.length === 1 ? rows[0].storm.name : '台风路径'
+    downloadText(
+      `${safeFileName(`${base}${scope}`, '台风路径')}_${timestampSlug()}.csv`,
+      `\ufeff${toCsv(rows)}`,
+      'text/csv;charset=utf-8',
+    )
+    setNotice({ text: `已导出坐标 CSV（${rows.length} 条路径）` })
+  }, [exportBasin, exportStorms])
+
+  const exportJson = useCallback(() => {
+    downloadText(
+      `${safeFileName(storms.length === 1 ? storms[0].name : '', '台风路径')}_${timestampSlug()}.json`,
+      JSON.stringify(serializeProject(storms, view), null, 2),
+      'application/json',
+    )
+    setNotice({ text: '已导出工程文件' })
+  }, [storms, view])
+
+  /* ---------------------------------------------------------- 软件内存档 */
+
+  const defaultSaveName = useMemo(() => {
+    const named = storms.find((storm) => storm.name)
+    const season = named?.season || storms[0]?.season || ''
+    if (named) return season ? `${named.name}（${season}）` : named.name
+    return season ? `${season} 年台风路径` : '台风路径'
+  }, [storms])
+
+  const saveAsNew = useCallback(
+    (name) => {
+      try {
+        const { id, list } = writeSave({ name, payload: serializeProject(storms, view) })
+        setSaves(list)
+        setActiveSave({ id, name })
+        setNotice({ text: `已保存到软件内：${name}` })
+      } catch (error) {
+        setNotice({ text: error?.message || String(error) })
+      }
+    },
+    [storms, view],
+  )
+
+  const overwriteSave = useCallback(
+    (id, name) => {
+      try {
+        const { list } = writeSave({ id, name, payload: serializeProject(storms, view) })
+        setSaves(list)
+        setActiveSave({ id, name })
+        setNotice({ text: `已覆盖存档：${name}` })
+      } catch (error) {
+        setNotice({ text: error?.message || String(error) })
+      }
+    },
+    [storms, view],
+  )
+
+  const loadSave = useCallback(
+    (id) => {
+      const data = readSave(id)
+      if (!data) {
+        setNotice({ text: '存档读取失败，文件可能已损坏' })
+        return
+      }
+      const meta = saves.find((item) => item.id === id)
+      commitStorms(data.storms)
+      setActiveStormId(data.storms[0]?.id || null)
+      if (data.view) setView(constrainView(data.view, mapSizeRef.current.width, mapSizeRef.current.height))
+      setSelectedId(null)
+      setEditing(null)
+      setPending(null)
+      setExcludedIds(new Set())
+      setActiveSave(meta ? { id, name: meta.name } : null)
+      setSavePanelOpen(false)
+      setNotice({ text: `已读取存档：${meta?.name || '未命名存档'}` })
+    },
+    [commitStorms, saves],
+  )
+
+  const deleteSave = useCallback(
+    (id) => {
+      const meta = saves.find((item) => item.id === id)
+      if (!window.confirm(`确定删除存档「${meta?.name || '未命名存档'}」吗？删除后无法恢复。`)) return
+      setSaves(removeSave(id))
+      setActiveSave((current) => (current && current.id === id ? null : current))
+      setNotice({ text: '已删除存档' })
+    },
+    [saves],
+  )
+
+  /* --------------------------------------------------------- b-deck 编辑 */
+
+  const bdeckStorm = useMemo(
+    () => (bdeckEditId ? storms.find((storm) => storm.id === bdeckEditId) || null : null),
+    [bdeckEditId, storms],
+  )
+
+  /** 把 b-deck 文本解析出的结果写回路径（保留原有 id） */
+  const applyBdeckEdit = useCallback(
+    (parsed) => {
+      if (!bdeckEditId || !parsed) return
+      patchStorm(bdeckEditId, (storm) => ({
+        ...storm,
+        name: parsed.name || storm.name,
+        season: parsed.season || storm.season,
+        basin: parsed.basin || storm.basin,
+        number: parsed.number || storm.number,
+        points: parsed.points,
+      }))
+      setBdeckEditId(null)
+      setExcludedIds((prev) => {
+        if (!prev.has(bdeckEditId)) return prev
+        const next = new Set(prev)
+        next.delete(bdeckEditId)
+        return next
+      })
+      setNotice({ text: `已应用 b-deck 修改（${parsed.points.length} 个报点）` })
+    },
+    [bdeckEditId, patchStorm],
+  )
+
+  const importJson = useCallback(
+    async (file) => {
+      if (!file) return
+      const total = storms.reduce((sum, storm) => sum + storm.points.length, 0)
+      if (total || storms.length) {
+        const ok = window.confirm(`导入将替换当前的 ${storms.length} 条路径（可用「撤销」恢复）。是否继续？`)
+        if (!ok) return
+      }
+      try {
+        const parsed = parseProject(await file.text())
+        commitStorms(parsed.storms)
+        setActiveStormId(parsed.storms[0]?.id || null)
+        if (parsed.view) setView(constrainView(parsed.view, mapSizeRef.current.width, mapSizeRef.current.height))
+        setSelectedId(null)
+        setEditing(null)
+        setPending(null)
+        setExcludedIds(new Set())
+        setNotice({ text: `已导入 ${parsed.storms.length} 条路径` })
+      } catch (error) {
+        setNotice({ text: `导入失败：${error?.message || error}` })
+      }
+    },
+    [commitStorms, storms],
+  )
+
+  const importBdeck = useCallback(
+    async (file) => {
+      if (!file) return
+      const total = storms.reduce((sum, storm) => sum + storm.points.length, 0)
+      if (total || storms.length) {
+        const ok = window.confirm(`导入将替换当前的 ${storms.length} 条路径（可用「撤销」恢复）。是否继续？`)
+        if (!ok) return
+      }
+      try {
+        const result = parseBdeck(await file.text())
+        if (!result.storms.length) throw new Error('没有解析到任何报点，请确认是 ATCF b-deck（BEST track）文件')
+        commitStorms(result.storms)
+        setActiveStormId(result.storms[0].id)
+        setSelectedId(null)
+        setEditing(null)
+        setPending(null)
+        setExcludedIds(new Set())
+        const points = result.storms.reduce((sum, storm) => sum + storm.points.length, 0)
+        const notes = [`已导入 ${result.storms.length} 条路径 / ${points} 个报点`]
+        if (result.duplicates) notes.push(`合并同时次重复记录 ${result.duplicates} 行`)
+        if (result.skipped) notes.push(`跳过无法识别的 ${result.skipped} 行`)
+        if (result.unknownStatus.length) notes.push(`未知状态码 ${result.unknownStatus.join('、')}`)
+        setNotice({ text: notes.join('；') })
+      } catch (error) {
+        setNotice({ text: `导入失败：${error?.message || error}` })
+      }
+    },
+    [commitStorms, storms],
+  )
+
+  const exportBdeck = useCallback(() => {
+    const selected = exportStorms
+    const pointCount = selected.reduce((sum, storm) => sum + storm.points.length, 0)
+    if (!pointCount) {
+      setNotice({
+        text: exportBasin === ALL_BASINS
+          ? '所选路径中没有报点，无法导出 b-deck'
+          : `${basinName(exportBasin)}内没有报点，无法导出 b-deck`,
+      })
+      return
+    }
+    const { text, skipped } = formatBdeck(selected)
+    const scope = exportBasin === ALL_BASINS ? '' : `_${basinName(exportBasin)}`
+    const base = selected.length === 1 ? selected[0].name : '台风路径'
+    downloadText(`${safeFileName(`${base}${scope}`, '台风路径')}.txt`, text, 'text/plain;charset=utf-8')
+    const notes = [`已导出 b-deck（${selected.length} 条路径 / ${pointCount - skipped} 个报点）`]
+    if (skipped) notes.push(`${skipped} 个报点缺少时间，已跳过`)
+    setNotice({ text: notes.join('；') })
+  }, [exportBasin, exportStorms])
+
+  /* ------------------------------------------------------------ 快捷键 */
+
+  useEffect(() => {
+    const onKeyDown = (event) => {
+      const tag = event.target?.tagName
+      const typing = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT'
+      if (typing) return
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z') {
+        event.preventDefault()
+        if (event.shiftKey) redo()
+        else undo()
+        return
+      }
+      if (pending || editing) return
+      if ((event.key === 'Delete' || event.key === 'Backspace') && selectedId) {
+        event.preventDefault()
+        deletePoint(selectedId)
+        return
+      }
+      if (event.key === 'Enter' && selectedId) {
+        event.preventDefault()
+        openEditor(selectedId)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [deletePoint, editing, openEditor, pending, redo, selectedId, undo])
+
+  const totalPoints = useMemo(
+    () => storms.reduce((sum, storm) => sum + storm.points.length, 0),
+    [storms],
+  )
+
+  const usedIntensities = useMemo(() => {
+    const used = new Set(storms.flatMap((storm) => storm.points.map((point) => point.intensity)))
+    return INTENSITY_ORDER.filter((key) => used.has(key))
+  }, [storms])
+
+  const exportableCount = exportStormIds.length
+
+  return (
+    <div className="app">
+      <header className="app-head">
+        <div className="brand">
+          <span className="brand-title">台风路径报点工具</span>
+          <span className="brand-sub">维基风格 · 离线底图 · 可绘多条路径</span>
+        </div>
+
+        <div className="head-fields">
+          <label className="head-field">
+            <span>当前路径名称</span>
+            <input
+              type="text"
+              placeholder="如 海葵"
+              disabled={!activeStorm}
+              value={activeStorm ? activeStorm.name : ''}
+              onChange={(event) => renameActive({ name: event.target.value })}
+            />
+          </label>
+          <label className="head-field head-field-narrow">
+            <span>年份</span>
+            <input
+              type="text"
+              inputMode="numeric"
+              placeholder="2026"
+              disabled={!activeStorm}
+              value={activeStorm ? activeStorm.season : ''}
+              onChange={(event) => renameActive({ season: event.target.value })}
+            />
+          </label>
+        </div>
+
+        <div className="head-actions">
+          <button type="button" className="btn" onClick={undo} disabled={!stormHistory.canUndo} title="撤销（Ctrl+Z）">
+            撤销
+          </button>
+          <button type="button" className="btn" onClick={redo} disabled={!stormHistory.canRedo} title="重做（Ctrl+Shift+Z）">
+            重做
+          </button>
+          <span className="divider" />
+          <button type="button" className="btn" onClick={newProject}>
+            新建
+          </button>
+          <button type="button" className="btn" onClick={() => fileInputRef.current?.click()}>
+            打开工程
+          </button>
+          <button
+            type="button"
+            className="btn"
+            onClick={() => bdeckInputRef.current?.click()}
+            title="导入 ATCF b-deck（BEST track）文件，风圈数据会被忽略"
+          >
+            导入 b-deck
+          </button>
+          <button type="button" className="btn" onClick={() => setSavePanelOpen(true)}>
+            存档
+          </button>
+          <button
+            type="button"
+            className="btn"
+            onClick={exportJson}
+            title="导出为 .json 工程文件（可拷给别人或换电脑继续编辑）"
+          >
+            导出工程文件
+          </button>
+          <span className="divider" />
+          <button type="button" className="btn btn-primary" onClick={exportPng}>
+            导出 PNG
+          </button>
+          <button type="button" className="btn" onClick={exportCsv}>
+            导出坐标
+          </button>
+          <button
+            type="button"
+            className="btn"
+            onClick={exportBdeck}
+            title="按 ATCF b-deck 格式导出，风圈一律写 0"
+          >
+            导出 b-deck
+          </button>
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="application/json,.json"
+            className="hidden-input"
+            onChange={(event) => {
+              importJson(event.target.files?.[0])
+              event.target.value = ''
+            }}
+          />
+          <input
+            ref={bdeckInputRef}
+            type="file"
+            accept=".txt,.bst,.bdeck,text/plain"
+            className="hidden-input"
+            onChange={(event) => {
+              importBdeck(event.target.files?.[0])
+              event.target.value = ''
+            }}
+          />
+        </div>
+      </header>
+
+      <div className="app-body">
+        <aside className="sidebar">
+          <section className="panel">
+            <div className="panel-head">
+              <h3>路径</h3>
+              <span className="export-tracks-actions">
+                <button
+                  type="button"
+                  className="link-btn"
+                  onClick={() => setBdeckEditId(activeId)}
+                  disabled={!activeStorm || !activeStorm.points.length}
+                  title="用 b-deck 文本编辑当前路径"
+                >
+                  编辑 b-deck
+                </button>
+                <button type="button" className="link-btn" onClick={addTrack}>
+                  + 新建路径
+                </button>
+              </span>
+            </div>
+            <TrackList
+              storms={storms}
+              activeId={activeId}
+              onActivate={setActiveStormId}
+              onDelete={removeTrack}
+            />
+          </section>
+
+          <section className="panel">
+            <div className="panel-head">
+              <h3>报点{activeStorm?.name ? ` · ${activeStorm.name}` : ''}</h3>
+              <button type="button" className="link-btn" onClick={fitToTrack}>
+                适配范围
+              </button>
+            </div>
+            <PointList
+              storm={activeStorm || { points: [] }}
+              selectedId={selectedId}
+              onSelect={handleSelect}
+              onEdit={openEditor}
+              onDelete={deletePoint}
+              onSortByTime={sortByTime}
+              onClearAll={clearActiveTrack}
+            />
+          </section>
+
+          <section className="panel">
+            <div className="panel-head">
+              <h3>底图</h3>
+              <span className="panel-note">维基经典背景</span>
+            </div>
+            <div className="segmented">
+              {[
+                ['satellite', '卫星底图'],
+                ['vector', '矢量底图'],
+              ].map(([key, label]) => (
+                <button
+                  key={key}
+                  type="button"
+                  className={`segmented-item ${mode === key ? 'segmented-item-active' : ''}`}
+                  onClick={() => setMode(key)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            <p className="panel-tip">
+              卫星底图为 NASA Blue Marble（公有领域），等距圆柱投影；矢量底图为离线 Natural Earth 海岸线。
+            </p>
+          </section>
+
+          <section className="panel">
+            <div className="panel-head">
+              <h3>导出设置</h3>
+              <span className="panel-note">
+                已选 {exportableCount} / {storms.length} 条
+              </span>
+            </div>
+            {storms.length > 1 && (
+              <div className="export-tracks">
+                <div className="export-tracks-head">
+                  <span>包含的路径</span>
+                  <span className="export-tracks-actions">
+                    <button type="button" className="link-btn" onClick={() => setAllExportTracks(true)}>
+                      全选
+                    </button>
+                    <button type="button" className="link-btn" onClick={() => setAllExportTracks(false)}>
+                      全不选
+                    </button>
+                  </span>
+                </div>
+                <ul className="check-list">
+                  {storms.map((storm) => (
+                    <li key={storm.id}>
+                      <label className="check">
+                        <input
+                          type="checkbox"
+                          checked={!excludedIds.has(storm.id)}
+                          onChange={() => toggleExportTrack(storm.id)}
+                        />
+                        <span>
+                          {storm.name || '未命名路径'}
+                          <em className="check-note">{storm.points.length} 点</em>
+                        </span>
+                      </label>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+            <label className="field">
+              <span className="field-label">
+                导出洋区
+                <em className="field-hint">跨洋区的路径会在边界处截断</em>
+              </span>
+              <select value={exportBasin} onChange={(event) => setExportBasin(event.target.value)}>
+                <option value={ALL_BASINS}>全部（按当前地图视野）</option>
+                {BASINS.map((basin) => (
+                  <option key={basin.key} value={basin.key}>
+                    {basin.name}（{basinCounts[basin.key]} 个报点）
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="field">
+              <span className="field-label">PNG 宽度</span>
+              <select value={pngWidth} onChange={(event) => setPngWidth(Number(event.target.value))}>
+                {PNG_WIDTHS.map((width) => (
+                  <option key={width} value={width}>
+                    {width} 像素
+                  </option>
+                ))}
+              </select>
+            </label>
+            <p className="panel-tip">
+              {exportBasin === ALL_BASINS
+                ? '导出内容与当前地图视野、下方显示选项保持一致。'
+                : `导出${basinName(exportBasin)}：镜头自动框到该洋区的报点范围，区外报点被裁掉。`}
+            </p>
+          </section>
+
+          <section className="panel">
+            <div className="panel-head">
+              <h3>显示选项</h3>
+            </div>
+            <div className="check-list">
+              {[
+                ['showGrid', '经纬网格与度数标注'],
+                ['showTrackNames', '路径名称标注'],
+                ['showTitle', '总标题'],
+                ['showLegend', '强度图例'],
+                ['showLabels', '报点时间标注'],
+              ].map(([key, label]) => (
+                <label key={key} className="check">
+                  <input
+                    type="checkbox"
+                    checked={display[key]}
+                    onChange={(event) => setDisplay((prev) => ({ ...prev, [key]: event.target.checked }))}
+                  />
+                  <span>{label}</span>
+                </label>
+              ))}
+            </div>
+          </section>
+
+          <section className="panel">
+            <div className="panel-head">
+              <h3>强度图例</h3>
+              <span className="panel-note">萨菲尔-辛普森</span>
+            </div>
+            <ul className="legend">
+              {INTENSITY_ORDER.map((key) => {
+                const meta = intensityMeta(key)
+                const used = usedIntensities.includes(key)
+                return (
+                  <li key={key} className={used ? 'legend-item legend-item-used' : 'legend-item'}>
+                    <span className="swatch" style={{ background: meta.color }} />
+                    <span className="legend-name">{meta.name}</span>
+                    <span className="legend-short">{meta.short}</span>
+                  </li>
+                )
+              })}
+            </ul>
+            <p className="panel-tip">
+              颜色只表示强度，取自维基百科 Template:Storm colour 现行标准；温带气旋等非热带性质同样按强度上色。
+            </p>
+          </section>
+
+          <section className="panel">
+            <div className="panel-head">
+              <h3>形状图例</h3>
+              <span className="panel-note">系统性质</span>
+            </div>
+            <ul className="legend legend-single">
+              {TYPE_ORDER.map((key) => {
+                const meta = typeMeta(key)
+                return (
+                  <li key={key} className="legend-item legend-item-used">
+                    <ShapeSwatch shape={meta.shape} color="#8fa3bb" />
+                    <span className="legend-name">{meta.name}</span>
+                    <span className="legend-short">{meta.short}</span>
+                  </li>
+                )
+              })}
+            </ul>
+            <p className="panel-tip">
+              热带气旋用圆、副热带用方块，温带气旋 / 扰动低压区 / 残余低涡统一用等边三角。
+            </p>
+          </section>
+        </aside>
+
+        <main className="map-area">
+          <MapCanvas
+            storms={storms}
+            view={view}
+            onViewChange={handleViewChange}
+            basemap={basemap}
+            mode={mode}
+            background={background}
+            backgroundVersion={backgroundTick}
+            selectedId={selectedId}
+            pending={pending}
+            display={display}
+            onSelect={handleSelect}
+            onAddPoint={handleMapClick}
+            onMovePoint={handleMovePoint}
+            onEditPoint={openEditor}
+            onDeletePoint={deletePoint}
+            onUpdatePoint={updatePoint}
+            onDragStart={handleDragStart}
+            onSizeChange={handleSizeChange}
+          />
+
+          <div className="map-hint">
+            滚轮缩放 · 拖拽平移 · 点击地图给当前路径报点 · 拖拽圆点微调 · 单击圆点看详情 · 双击圆点编辑
+          </div>
+
+          {notice && (
+            <div className="notice">
+              <span>{notice.text}</span>
+              {notice.action && (
+                <button
+                  type="button"
+                  className="link-btn"
+                  onClick={() => {
+                    notice.action.run()
+                    setNotice(null)
+                  }}
+                >
+                  {notice.action.label}
+                </button>
+              )}
+            </div>
+          )}
+
+          {!basemap && (
+            <div className="map-overlay">
+              {basemapError ? (
+                <>
+                  <strong>底图加载失败</strong>
+                  <span>{basemapError}</span>
+                  <span>请确认 public/geo 下的 Natural Earth 数据文件存在，然后刷新页面。</span>
+                </>
+              ) : (
+                <strong>正在加载离线底图…</strong>
+              )}
+            </div>
+          )}
+
+          {basemap && totalPoints === 0 && (
+            <div className="map-overlay map-overlay-hint">
+              <strong>点击地图任意位置开始报点</strong>
+              <span>第一个报点会自动创建一条新路径；也可以在左侧「路径」里先新建多条路径分别绘制。</span>
+            </div>
+          )}
+        </main>
+      </div>
+
+      {pending && (
+        <PointPanel
+          mode="create"
+          draft={pending}
+          onSubmit={submitNewPoint}
+          onCancel={() => setPending(null)}
+        />
+      )}
+
+      {editing && (
+        <PointPanel
+          mode="edit"
+          draft={editing.draft}
+          onSubmit={submitEdit}
+          onDelete={() => deletePoint(editing.id)}
+          onCancel={() => setEditing(null)}
+        />
+      )}
+
+      {savePanelOpen && (
+        <SavePanel
+          saves={saves}
+          activeSave={activeSave}
+          defaultName={defaultSaveName}
+          onSaveNew={saveAsNew}
+          onOverwrite={overwriteSave}
+          onLoad={loadSave}
+          onDelete={deleteSave}
+          onClose={() => setSavePanelOpen(false)}
+        />
+      )}
+
+      {bdeckStorm && (
+        <BdeckPanel
+          storm={bdeckStorm}
+          onApply={applyBdeckEdit}
+          onClose={() => setBdeckEditId(null)}
+        />
+      )}
+    </div>
+  )
+}

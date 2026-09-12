@@ -1,0 +1,32 @@
+{
+  "appId": "app.typhoontrackplotter",
+  "productName": "TyphoonTrackPlotter",
+  "directories": {
+    "output": "release"
+  },
+  "asar": false,
+  "files": [
+    "dist/**/*",
+    "electron/**/*",
+    "package.json"
+  ],
+  "win": {
+    "target": [
+      {
+        "target": "portable",
+        "arch": ["x64"]
+      }
+    ]
+  },
+  "portable": {
+    "artifactName": "TyphoonTrackPlotter-${version}-portable.exe"
+  },
+  "nsis": {
+    "artifactName": "TyphoonTrackPlotter-${version}-setup.exe",
+    "oneClick": false,
+    "allowToChangeInstallationDirectory": true,
+    "createDesktopShortcut": true,
+    "createStartMenuShortcut": true,
+    "shortcutName": "台风路径报点工具"
+  }
+}
