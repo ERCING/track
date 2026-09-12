@@ -370,7 +370,8 @@ export default function MapCanvas(props) {
             </div>
             <PointMetrics
               point={cardPoint}
-              onUpdate={(changes) => ctxRef.current.onUpdatePoint?.(card.pointId, changes)}
+              onMark={() => ctxRef.current.onMarkPoint?.()}
+              onPatch={(changes) => ctxRef.current.onPatchPoint?.(card.pointId, changes)}
             />
             {cardPoint.note && (
               <div>

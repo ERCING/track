@@ -200,18 +200,30 @@ export default function App() {
     [commitStorms],
   )
 
-  /** 改某个报点的字段（详情卡片里直接改气压 / 风速），记入撤销历史 */
-  const updatePoint = useCallback(
+  /**
+   * 改报点字段的两种写法：
+   *   patchPoint —— 直接改，不压撤销记录（卡片里边输入边写数据时用，配 markPointHistory）
+   *   markPointHistory —— 先把当前状态压进历史，让随后的连续修改整体算一步撤销
+   */
+  const patchPoint = useCallback(
     (pointId, changes) => {
       const found = findPoint(pointId)
       if (!found) return
-      patchStorm(found.storm.id, (storm) => ({
-        ...storm,
-        points: storm.points.map((item) => (item.id === pointId ? { ...item, ...changes } : item)),
-      }))
+      setStorms((prev) =>
+        prev.map((storm) =>
+          storm.id === found.storm.id
+            ? {
+                ...storm,
+                points: storm.points.map((item) => (item.id === pointId ? { ...item, ...changes } : item)),
+              }
+            : storm,
+        ),
+      )
     },
-    [findPoint, patchStorm],
+    [findPoint, setStorms],
   )
+
+  const markPointHistory = useCallback(() => markStorms(), [markStorms])
 
   const nextTime = useCallback(() => {
     const points = activeStorm ? activeStorm.points : []
@@ -1127,7 +1139,8 @@ export default function App() {
             onMovePoint={handleMovePoint}
             onEditPoint={openEditor}
             onDeletePoint={deletePoint}
-            onUpdatePoint={updatePoint}
+            onPatchPoint={patchPoint}
+            onMarkPoint={markPointHistory}
             onDragStart={handleDragStart}
             onSizeChange={handleSizeChange}
           />
