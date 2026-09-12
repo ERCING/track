@@ -1,3 +1,4 @@
+import { formatAce, stormAce } from '../lib/ace.js'
 import { intensityMeta } from '../lib/storm.js'
 
 export default function TrackList({ storms, activeId, onActivate, onDelete }) {
@@ -42,7 +43,7 @@ export default function TrackList({ storms, activeId, onActivate, onDelete }) {
                 </span>
                 <span className="track-sub">
                   {storm.season ? `${storm.season}年 · ` : ''}
-                  {storm.points.length} 个报点
+                  {storm.points.length} 个报点 · ACE {formatAce(stormAce(storm))}
                 </span>
               </span>
               <span className="track-colors">

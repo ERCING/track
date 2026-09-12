@@ -9,6 +9,7 @@
  *   vector    —— 灰陆白海的矢量底图，配深色连线、报点带描边（白底上仍可辨）
  */
 
+import { formatAce, stormAce, totalAce } from './ace.js'
 import { INTENSITY_ORDER, intensityMeta, pointStyle } from './storm.js'
 import { bboxCenterLon, bboxVisible, drawBackgroundImage, lonShift } from './basemap.js'
 import { clamp } from './projection.js'
@@ -412,7 +413,7 @@ function drawTitle(ctx, vp, storms, style) {
   const total = storms.reduce((sum, s) => sum + s.points.length, 0)
   const named = storms.filter((s) => s.name)
   const title = storms.length === 1 && named.length ? storms[0].name : '台风路径图'
-  const sub = `${storms.length} 条路径 · 共 ${total} 个报点`
+  const sub = `${storms.length} 条路径 · 共 ${total} 个报点 · ACE 合计 ${formatAce(totalAce(storms))}`
   ctx.save()
   ctx.textAlign = 'left'
   ctx.textBaseline = 'top'
@@ -466,6 +467,80 @@ function drawLegend(ctx, vp, storms, style) {
   ctx.restore()
 }
 
+/** 文本超宽时截断并加省略号 */
+function fitText(ctx, text, maxWidth) {
+  if (ctx.measureText(text).width <= maxWidth) return text
+  let result = text
+  while (result && ctx.measureText(`${result}…`).width > maxWidth) result = result.slice(0, -1)
+  return result ? `${result}…` : ''
+}
+
+/** ACE 统计框：逐条路径的 ACE 与合计，绘制在左下角 */
+function drawAceBox(ctx, vp, storms) {
+  const f = sizeFactor(vp)
+  if (!storms.length) return
+  const entries = storms.map((storm) => ({ name: storm.name || '未命名路径', ace: stormAce(storm) }))
+  const total = entries.reduce((sum, item) => sum + item.ace, 0)
+  if (total <= 0) return
+
+  const fontSize = Math.round(12 * f)
+  const rowH = 18 * f
+  const padX = 12 * f
+  const padY = 10 * f
+  const headH = 16 * f
+
+  ctx.save()
+  ctx.font = `${fontSize}px ${FONT}`
+  let nameW = 0
+  for (const item of entries) nameW = Math.max(nameW, ctx.measureText(item.name).width)
+  const boxW = Math.min(nameW + padX * 2 + 64 * f, vp.width * 0.45)
+  const boxH = padY * 2 + headH + (entries.length + 1) * rowH
+  const x = 14 * f
+  const y = Math.max(vp.height - boxH - 14 * f, 14 * f)
+
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.92)'
+  ctx.strokeStyle = '#b8b8b8'
+  ctx.lineWidth = 1 * f
+  ctx.beginPath()
+  ctx.rect(x, y, boxW, boxH)
+  ctx.fill()
+  ctx.stroke()
+
+  ctx.textBaseline = 'middle'
+  ctx.fillStyle = '#333333'
+  ctx.font = `600 ${fontSize}px ${FONT}`
+  ctx.textAlign = 'left'
+  ctx.fillText('ACE 统计（10⁴ kt²）', x + padX, y + padY + headH / 2)
+
+  ctx.font = `${fontSize}px ${FONT}`
+  const maxNameW = boxW - padX * 2 - 58 * f
+  entries.forEach((item, index) => {
+    const cy = y + padY + headH + rowH * (index + 0.5)
+    ctx.textAlign = 'left'
+    ctx.fillStyle = '#333333'
+    ctx.fillText(fitText(ctx, item.name, maxNameW), x + padX, cy)
+    ctx.textAlign = 'right'
+    ctx.fillStyle = MAP_STYLE.accent
+    ctx.fillText(formatAce(item.ace), x + boxW - padX, cy)
+  })
+
+  const lineY = y + padY + headH + rowH * entries.length
+  ctx.strokeStyle = '#d5d5d5'
+  ctx.beginPath()
+  ctx.moveTo(x + padX, lineY)
+  ctx.lineTo(x + boxW - padX, lineY)
+  ctx.stroke()
+
+  ctx.font = `600 ${fontSize}px ${FONT}`
+  ctx.textAlign = 'left'
+  ctx.fillStyle = '#333333'
+  ctx.fillText('合计', x + padX, lineY + rowH / 2)
+  ctx.textAlign = 'right'
+  ctx.fillStyle = MAP_STYLE.accent
+  ctx.fillText(formatAce(total), x + boxW - padX, lineY + rowH / 2)
+  ctx.restore()
+}
+
 export function drawOverlay(ctx, vp, storms, ui, style) {
   for (const storm of storms) drawOneTrack(ctx, vp, storm, ui, style)
   drawPending(ctx, vp, ui)
@@ -473,6 +548,7 @@ export function drawOverlay(ctx, vp, storms, ui, style) {
   if (ui.showLabels) drawPointLabels(ctx, vp, storms, style)
   if (ui.showTitle) drawTitle(ctx, vp, storms, style)
   if (ui.showLegend) drawLegend(ctx, vp, storms, style)
+  if (ui.showAce) drawAceBox(ctx, vp, storms)
 }
 
 /** 完整渲染一帧；baseCanvas 为已缓存的底图，可避免重复绘制底图 */

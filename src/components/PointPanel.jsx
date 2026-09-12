@@ -3,8 +3,10 @@ import ShapeSwatch from './ShapeSwatch.jsx'
 import {
   INTENSITY_ORDER,
   TYPE_ORDER,
+  WIND_STEP,
   intensityFromWind,
   intensityMeta,
+  snapWind,
   typeMeta,
   windForIntensity,
   windRangeLabel,
@@ -97,14 +99,16 @@ export default function PointPanel({ mode, draft, onSubmit, onDelete, onCancel }
     const found = validate(form, date)
     setErrors(found)
     if (Object.keys(found).length) return
+    // 风速按 5 kt 档位吸附，强度等级随之重算，保证两者一致
+    const wind = form.wind === '' ? null : snapWind(form.wind)
     onSubmit({
       lat: Number(form.lat),
       lon: Number(form.lon),
       time: makeTime(date, hour),
       type: form.type,
-      intensity: form.intensity,
+      intensity: wind === null ? form.intensity : intensityFromWind(wind) || form.intensity,
       pressure: form.pressure === '' ? null : Number(form.pressure),
-      wind: form.wind === '' ? null : Number(form.wind),
+      wind,
       note: (form.note || '').trim(),
     })
   }
@@ -118,7 +122,8 @@ export default function PointPanel({ mode, draft, onSubmit, onDelete, onCancel }
 
   return (
     <div className="modal-backdrop" onMouseDown={(event) => event.target === event.currentTarget && onCancel()}>
-      <form className="modal" onSubmit={handleSubmit}>
+      {/* 关掉浏览器原生校验：step=5 会让非 5 倍数（如 48）无法提交，这里统一由 validate() 校验并吸附档位 */}
+      <form className="modal" onSubmit={handleSubmit} noValidate>
         <header className="modal-head">
           <h2>{mode === 'create' ? '新增报点' : '编辑报点'}</h2>
           <button type="button" className="icon-btn" onClick={onCancel} aria-label="关闭">✕</button>
@@ -245,10 +250,13 @@ export default function PointPanel({ mode, draft, onSubmit, onDelete, onCancel }
               {errors.pressure && <span className="field-error">{errors.pressure}</span>}
             </label>
             <label className="field">
-              <span className="field-label">最大风速（kt，可留空）</span>
+              <span className="field-label">
+                最大风速（kt，可留空）
+                <em className="field-hint">{WIND_STEP} kt 一档</em>
+              </span>
               <input
                 type="number"
-                step="1"
+                step={WIND_STEP}
                 placeholder="如 105"
                 value={form.wind}
                 onChange={(event) => changeWind(event.target.value)}

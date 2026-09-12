@@ -7,6 +7,7 @@ import ShapeSwatch from './components/ShapeSwatch.jsx'
 import SavePanel from './components/SavePanel.jsx'
 import BdeckPanel from './components/BdeckPanel.jsx'
 import { useHistory } from './hooks/useHistory.js'
+import { formatAce, totalAce } from './lib/ace.js'
 import { createBackground, loadBasemap } from './lib/basemap.js'
 import {
   ALL_BASINS,
@@ -118,6 +119,7 @@ export default function App() {
     showTitle: false,
     showLegend: false,
     showLabels: false,
+    showAce: true,
   })
 
   const mapSizeRef = useRef({ width: 1000, height: 700 })
@@ -557,7 +559,7 @@ export default function App() {
       const base = selected.length === 1 ? selected[0].name : '台风路径'
       downloadBlob(`${safeFileName(`${base}${scope}`, '台风路径')}_${timestampSlug()}.png`, blob)
       setNotice({
-        text: `已导出 ${outWidth}×${outHeight} 像素 PNG（${exportBasin === ALL_BASINS ? '全部' : basinName(exportBasin)} · ${selected.length} 条路径）`,
+        text: `已导出 ${outWidth}×${outHeight} 像素 PNG（${exportBasin === ALL_BASINS ? '全部' : basinName(exportBasin)} · ${selected.length} 条路径 · 总 ACE ${formatAce(totalAce(selected))}）`,
       })
     }, 'image/png')
   }, [background, basemap, display, exportBasin, exportStorms, fitBasinView, mode, pngWidth, view])
@@ -580,7 +582,7 @@ export default function App() {
       `\ufeff${toCsv(rows)}`,
       'text/csv;charset=utf-8',
     )
-    setNotice({ text: `已导出坐标 CSV（${rows.length} 条路径）` })
+    setNotice({ text: `已导出坐标 CSV（${rows.length} 条路径 · 末尾附每条路径 ACE 与总 ACE ${formatAce(totalAce(exportStorms))}）` })
   }, [exportBasin, exportStorms])
 
   const exportJson = useCallback(() => {
@@ -763,8 +765,11 @@ export default function App() {
     const scope = exportBasin === ALL_BASINS ? '' : `_${basinName(exportBasin)}`
     const base = selected.length === 1 ? selected[0].name : '台风路径'
     downloadText(`${safeFileName(`${base}${scope}`, '台风路径')}.txt`, text, 'text/plain;charset=utf-8')
-    const notes = [`已导出 b-deck（${selected.length} 条路径 / ${pointCount - skipped} 个报点）`]
+    const notes = [
+      `已导出 b-deck（${selected.length} 条路径 / ${pointCount - skipped} 个报点 · 总 ACE ${formatAce(totalAce(selected))}）`,
+    ]
     if (skipped) notes.push(`${skipped} 个报点缺少时间，已跳过`)
+    notes.push('b-deck 为定宽格式、没有 ACE 字段，ACE 见 PNG 统计框与坐标 CSV')
     setNotice({ text: notes.join('；') })
   }, [exportBasin, exportStorms])
 
@@ -807,6 +812,10 @@ export default function App() {
   }, [storms])
 
   const exportableCount = exportStormIds.length
+
+  // ACE：默认按工程量口径统计全部路径，导出时按（筛选 + 洋区裁剪后的）导出集合统计
+  const projectAce = useMemo(() => totalAce(storms), [storms])
+  const exportAce = useMemo(() => totalAce(exportStorms), [exportStorms])
 
   return (
     <div className="app">
@@ -916,6 +925,9 @@ export default function App() {
           <section className="panel">
             <div className="panel-head">
               <h3>路径</h3>
+              <span className="panel-note" title="累积气旋能量（10⁴ kt²）：6 小时正报且热带性质 TC、强度 TS–C5、风速 ≥ 35 kt 的报点风速平方和">
+                总 ACE {formatAce(projectAce)}
+              </span>
               <span className="export-tracks-actions">
                 <button
                   type="button"
@@ -986,7 +998,7 @@ export default function App() {
             <div className="panel-head">
               <h3>导出设置</h3>
               <span className="panel-note">
-                已选 {exportableCount} / {storms.length} 条
+                已选 {exportableCount} / {storms.length} 条 · 导出 ACE {formatAce(exportAce)}
               </span>
             </div>
             {storms.length > 1 && (
@@ -1063,6 +1075,7 @@ export default function App() {
                 ['showTitle', '总标题'],
                 ['showLegend', '强度图例'],
                 ['showLabels', '报点时间标注'],
+                ['showAce', 'ACE 统计框（各路径与合计）'],
               ].map(([key, label]) => (
                 <label key={key} className="check">
                   <input

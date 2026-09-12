@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { intensityFromWind } from '../lib/storm.js'
+import { WIND_STEP, intensityFromWind, snapWind } from '../lib/storm.js'
 
 /** 空值显示为空白（而不是 "null"） */
 function toText(value) {
@@ -79,7 +79,7 @@ export default function PointMetrics({ point, onMark, onPatch }) {
     send({ wind: value, ...(derived ? { intensity: derived } : {}) })
   }
 
-  /** 失焦 / 回车：把输入框里的文本规整成合法值（越界会被夹到范围内） */
+  /** 失焦 / 回车：把输入框里的文本规整成合法值（越界会被夹到范围内，风速按 5 kt 档位吸附） */
   const settle = (text, min, max, field) => {
     const value = toNumber(text)
     if (value === undefined) {
@@ -88,7 +88,8 @@ export default function PointMetrics({ point, onMark, onPatch }) {
       else setWind(toText(current))
       return
     }
-    const next = value === null ? null : clampInt(value, min, max)
+    const snapped = value === null || field !== 'wind' ? value : snapWind(value)
+    const next = snapped === null ? null : clampInt(snapped, min, max)
     if (field === 'pressure') setPressure(next == null ? '' : String(next))
     else setWind(next == null ? '' : String(next))
     const current = field === 'pressure' ? point.pressure : point.wind
@@ -155,7 +156,7 @@ export default function PointMetrics({ point, onMark, onPatch }) {
         <dd className="map-point-card-metric">
           <input
             type="number"
-            step="1"
+            step={WIND_STEP}
             min="0"
             max="400"
             placeholder="未知"

@@ -100,6 +100,14 @@ export function intensityFromWind(wind) {
   return result
 }
 
+/** 风速档位：5 kt 一档 */
+export const WIND_STEP = 5
+
+/** 把风速吸附到最近的 5 kt 档位（如 103 → 105） */
+export function snapWind(value) {
+  return Math.round(Number(value) / WIND_STEP) * WIND_STEP
+}
+
 /** 强度等级对应的代表性风速，用于选中等级时填充风速输入框 */
 export function windForIntensity(key) {
   return Object.prototype.hasOwnProperty.call(REPRESENTATIVE_WIND, key)

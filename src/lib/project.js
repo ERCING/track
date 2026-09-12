@@ -5,6 +5,7 @@
  * v1 / v2 的单路径工程会在读取时自动迁移为单条路径，不会丢数据。
  */
 
+import { formatAce, stormAce, totalAce } from './ace.js'
 import {
   DEFAULT_INTENSITY,
   DEFAULT_TYPE,
@@ -230,7 +231,10 @@ function csvCell(value) {
   return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text
 }
 
-/** rows: [{ storm, points }]，按传入顺序输出，路径名称作为一列 */
+/**
+ * rows: [{ storm, points }]，按传入顺序输出，路径名称作为一列。
+ * 报点表之后附一段 ACE 汇总：每条路径的 ACE 与全部合计（单位 10⁴ kt²）。
+ */
 export function toCsv(rows) {
   const out = [[
     '路径名称', '年份', '序号', '时间(UTC)', '纬度', '经度',
@@ -253,6 +257,15 @@ export function toCsv(rows) {
       ])
     })
   }
+
+  out.push([])
+  out.push(['ACE 汇总（单位 10⁴ kt²，只计 6 小时正报且热带性质 TC、强度 TS–C5、风速 ≥ 35 kt 的报点）'])
+  out.push(['路径名称', 'ACE'])
+  for (const { storm } of rows) {
+    out.push([storm.name || '未命名路径', formatAce(stormAce(storm))])
+  }
+  out.push(['总 ACE', formatAce(totalAce(rows.map((row) => row.storm)))])
+
   return out.map((row) => row.map(csvCell).join(',')).join('\r\n')
 }
 
