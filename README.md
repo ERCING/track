@@ -58,6 +58,8 @@ npm run app:setup  # 安装程序   release/*-setup.exe
 - `.csv` —— 报点坐标表（UTF-8 BOM，Excel 直接打开）
 - `.png` —— 按视野或按洋区导出的路径图
 
+导入（b-deck 与 json 工程）一律**追加**到现有路径之后，不会覆盖当前内容；误操作可用「撤销」整段回退。
+
 ## 洋区边界
 
 按 WMO 各区域专业气象中心（RSMC/TCWC）的责任海区划分：

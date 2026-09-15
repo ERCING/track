@@ -39,6 +39,7 @@ import {
   loadLocal,
   parseProject,
   readSave,
+  reassignIds,
   removeSave,
   safeFileName,
   saveLocal,
@@ -698,56 +699,48 @@ export default function App() {
   const importJson = useCallback(
     async (file) => {
       if (!file) return
-      const total = storms.reduce((sum, storm) => sum + storm.points.length, 0)
-      if (total || storms.length) {
-        const ok = window.confirm(`导入将替换当前的 ${storms.length} 条路径（可用「撤销」恢复）。是否继续？`)
-        if (!ok) return
-      }
       try {
         const parsed = parseProject(await file.text())
-        commitStorms(parsed.storms)
-        setActiveStormId(parsed.storms[0]?.id || null)
-        if (parsed.view) setView(constrainView(parsed.view, mapSizeRef.current.width, mapSizeRef.current.height))
+        const added = reassignIds(parsed.storms)
+        commitStorms((prev) => [...prev, ...added])
+        setActiveStormId(added[0]?.id || null)
         setSelectedId(null)
         setEditing(null)
         setPending(null)
-        setExcludedIds(new Set())
-        setNotice({ text: `已导入 ${parsed.storms.length} 条路径` })
+        setNotice({
+          text: `已导入 ${added.length} 条路径，追加在当前 ${storms.length} 条之后`,
+          action: { label: '撤销', run: undo },
+        })
       } catch (error) {
         setNotice({ text: `导入失败：${error?.message || error}` })
       }
     },
-    [commitStorms, storms],
+    [commitStorms, storms.length, undo],
   )
 
   const importBdeck = useCallback(
     async (file) => {
       if (!file) return
-      const total = storms.reduce((sum, storm) => sum + storm.points.length, 0)
-      if (total || storms.length) {
-        const ok = window.confirm(`导入将替换当前的 ${storms.length} 条路径（可用「撤销」恢复）。是否继续？`)
-        if (!ok) return
-      }
       try {
         const result = parseBdeck(await file.text())
         if (!result.storms.length) throw new Error('没有解析到任何报点，请确认是 ATCF b-deck（BEST track）文件')
-        commitStorms(result.storms)
-        setActiveStormId(result.storms[0].id)
+        const added = reassignIds(result.storms)
+        commitStorms((prev) => [...prev, ...added])
+        setActiveStormId(added[0].id)
         setSelectedId(null)
         setEditing(null)
         setPending(null)
-        setExcludedIds(new Set())
-        const points = result.storms.reduce((sum, storm) => sum + storm.points.length, 0)
-        const notes = [`已导入 ${result.storms.length} 条路径 / ${points} 个报点`]
+        const points = added.reduce((sum, storm) => sum + storm.points.length, 0)
+        const notes = [`已导入 ${added.length} 条路径 / ${points} 个报点，追加在当前 ${storms.length} 条之后`]
         if (result.duplicates) notes.push(`合并同时次重复记录 ${result.duplicates} 行`)
         if (result.skipped) notes.push(`跳过无法识别的 ${result.skipped} 行`)
         if (result.unknownStatus.length) notes.push(`未知状态码 ${result.unknownStatus.join('、')}`)
-        setNotice({ text: notes.join('；') })
+        setNotice({ text: notes.join('；'), action: { label: '撤销', run: undo } })
       } catch (error) {
         setNotice({ text: `导入失败：${error?.message || error}` })
       }
     },
-    [commitStorms, storms],
+    [commitStorms, storms.length, undo],
   )
 
   const exportBdeck = useCallback(() => {
@@ -860,14 +853,19 @@ export default function App() {
           <button type="button" className="btn" onClick={newProject}>
             新建
           </button>
-          <button type="button" className="btn" onClick={() => fileInputRef.current?.click()}>
+          <button
+            type="button"
+            className="btn"
+            onClick={() => fileInputRef.current?.click()}
+            title="导入 .json 工程文件（追加到现有路径，不覆盖）"
+          >
             打开工程
           </button>
           <button
             type="button"
             className="btn"
             onClick={() => bdeckInputRef.current?.click()}
-            title="导入 ATCF b-deck（BEST track）文件，风圈数据会被忽略"
+            title="导入 ATCF b-deck（BEST track）文件，追加到现有路径；风圈数据会被忽略"
           >
             导入 b-deck
           </button>

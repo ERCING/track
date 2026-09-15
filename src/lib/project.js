@@ -39,6 +39,15 @@ export function emptyProject() {
   return { storms: [] }
 }
 
+/** 导入时给路径与报点换一批新 id，避免与当前已有的数据冲突 */
+export function reassignIds(storms) {
+  return storms.map((storm) => ({
+    ...storm,
+    id: newId('s'),
+    points: storm.points.map((point) => ({ ...point, id: newId('p') })),
+  }))
+}
+
 function normalizePoint(raw, index) {
   if (!raw || typeof raw !== 'object') throw new Error(`第 ${index + 1} 个报点数据格式不正确`)
   const lat = asFiniteNumber(raw.lat)
