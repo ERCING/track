@@ -64,6 +64,10 @@ npm run app:setup  # 安装程序   release/*-setup.exe
 
 导入（b-deck 与 json 工程）一律**追加**到现有路径之后，不会覆盖当前内容；误操作可用「撤销」整段回退。
 
+**本地存储**：自动草稿与软件内存档保存在 localStorage 的 `cyclone-studio/v1`（浏览器按站点、桌面版按 `%APPDATA%\CycloneStudio` 的 Chromium 配置分库存放，换 origin 或换配置目录都读不到旧数据）。
+
+旧版「台风路径报点工具」留下的数据在存储键 `typhoon-track-plotter/v1` 下（与本应用同 origin 时仍可读到）：启动时如果没有可恢复的新草稿，地图下方会提示「检测到旧版工程」，点「载入旧工程」即可接管路径并自动迁移软件内存档，旧键原样保留；点「忽略」则本次不再提示，之后可用「打开工程」从 `recovered/recovered-project.json` 之类的导出文件找回。
+
 ## 洋区边界
 
 按 WMO 各区域专业气象中心（RSMC/TCWC）的责任海区划分：

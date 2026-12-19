@@ -7,3 +7,6 @@ dist-ssr
 release
 release-*/
 .cache
+
+# 从旧版桌面配置里恢复出来的工程备份
+recovered/

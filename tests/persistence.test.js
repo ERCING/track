@@ -1,6 +1,14 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { STORAGE_KEY, listSaves, removeSave, saveLocal, writeSave } from '../src/lib/project.js'
+import {
+  STORAGE_KEY,
+  findLegacyProject,
+  listSaves,
+  removeSave,
+  saveLocal,
+  serializeProject,
+  writeSave,
+} from '../src/lib/project.js'
 
 const SAVES_INDEX_KEY = `${STORAGE_KEY}/saves`
 const SAVE_ITEM_PREFIX = `${STORAGE_KEY}/save/`
@@ -71,4 +79,35 @@ test('removeSave 删除内容与索引；存储不可用时抛错而不是假装
 
   installStorage(() => true)
   assert.throws(() => removeSave('whatever'), /删除失败/)
+})
+
+test('findLegacyProject 读出退役存储键里的旧工程，且不修改原键', () => {
+  const map = installStorage()
+  assert.equal(findLegacyProject(), null)
+
+  const legacy = { format: 'typhoon-track-plotter', version: 3, storms: [payload('旧').storms[0]], view: null }
+  const raw = JSON.stringify(legacy)
+  map.set('typhoon-track-plotter/v1', raw)
+
+  const found = findLegacyProject()
+  assert.equal(found.key, 'typhoon-track-plotter/v1')
+  assert.equal(found.payload.storms[0].name, '旧')
+  assert.equal(map.get('typhoon-track-plotter/v1'), raw)
+  // 新键仍为空，说明只是读取而非迁移
+  assert.equal(map.has(STORAGE_KEY), false)
+})
+
+test('findLegacyProject 跳过损坏的旧数据', () => {
+  const map = installStorage()
+  map.set('typhoon-track-plotter/v1', '{"format":"typhoon-track-plotter","version":3,"storms":')
+  assert.equal(findLegacyProject(), null)
+})
+
+test('serializeProject 产物能被 findLegacyProject 读回（键格式一致）', () => {
+  const map = installStorage()
+  const saved = serializeProject([{ id: 's1', name: 'MILTON', season: '2024', points: [] }], { centerLon: 0, centerLat: 0, scale: 4 })
+  map.set('typhoon-track-plotter/v1', JSON.stringify(saved))
+  const found = findLegacyProject()
+  assert.equal(found.payload.storms[0].name, 'MILTON')
+  assert.equal(found.payload.view.scale, 4)
 })

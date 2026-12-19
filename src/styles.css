@@ -654,6 +654,20 @@ select {
   font-size: 12.5px;
 }
 
+/* 旧版数据提示：需要用户确认，不自动消失 */
+.notice-legacy {
+  max-width: min(720px, calc(100% - 580px));
+  align-items: flex-start;
+  line-height: 1.5;
+  background: rgba(50, 40, 16, 0.92);
+  border: 1px solid rgba(214, 168, 66, 0.45);
+}
+
+.notice-legacy .link-btn {
+  flex: none;
+  color: #ffd166;
+}
+
 .map-overlay {
   position: absolute;
   inset: 0;

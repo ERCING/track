@@ -18,7 +18,11 @@ import {
 
 export const PROJECT_FORMAT = 'typhoon-track-plotter'
 export const PROJECT_VERSION = 3
-export const STORAGE_KEY = 'typhoon-track-plotter/v1'
+/**
+ * 存储键带上应用标识：origin 不变（仍是 http://localhost:5173、app://local），
+ * 但键名区分新旧版本，旧键里的草稿由 findLegacyProject() 提示用户接管。
+ */
+export const STORAGE_KEY = 'cyclone-studio/v1'
 
 function asFiniteNumber(value) {
   const n = Number(value)
@@ -161,6 +165,9 @@ export function loadLocal() {
 
 const SAVES_INDEX_KEY = `${STORAGE_KEY}/saves`
 const SAVE_ITEM_PREFIX = `${STORAGE_KEY}/save/`
+/** 已退役的存储键：旧版（Electron/浏览器同 origin）的数据迁移用 */
+const LEGACY_STORAGE_KEYS = ['typhoon-track-plotter/v1']
+
 
 function readSavesIndex() {
   try {
@@ -251,6 +258,72 @@ export function removeSave(id) {
   }
   writeSavesIndex(readSavesIndex().filter((item) => item.id !== id))
   return listSaves()
+}
+
+/* ------------------------------------------------------------- 旧版数据 */
+
+/**
+ * 读取已退役存储键里的旧版工程数据（只读，不改动原始键）。
+ * 返回 { payload, key }；没有旧数据时返回 null。
+ */
+export function findLegacyProject() {
+  for (const key of LEGACY_STORAGE_KEYS) {
+    let raw = null
+    try {
+      raw = localStorage.getItem(key)
+    } catch {
+      return null
+    }
+    if (!raw) continue
+    try {
+      return { payload: parseProject(raw), key }
+    } catch {
+      /* 损坏的旧数据跳过，继续找下一个键 */
+    }
+  }
+  return null
+}
+
+/** 旧版软件内存档的总数（只读，供迁移提示使用） */
+export function countLegacySaves() {
+  try {
+    const raw = localStorage.getItem(`${LEGACY_STORAGE_KEYS[0]}/saves`)
+    const list = raw ? JSON.parse(raw) : []
+    return Array.isArray(list) ? list.length : 0
+  } catch {
+    return 0
+  }
+}
+
+/**
+ * 把旧存储键下的软件内存档搬到新键（内容逐条复制，旧键原样保留）。
+ * 返回搬过去的条数。
+ */
+export function migrateLegacySaves() {
+  let moved = 0
+  try {
+    const raw = localStorage.getItem(`${LEGACY_STORAGE_KEYS[0]}/saves`)
+    const legacyList = raw ? JSON.parse(raw) : []
+    if (!Array.isArray(legacyList)) return 0
+    const newIndexKey = `${STORAGE_KEY}/saves`
+    const existing = readSavesIndex()
+    let index = existing
+    for (const meta of legacyList) {
+      if (!meta || !meta.id) continue
+      if (existing.some((item) => item.id === meta.id)) continue
+      const content = localStorage.getItem(`${LEGACY_STORAGE_KEYS[0]}/save/${meta.id}`)
+      if (!content) continue
+      localStorage.setItem(`${STORAGE_KEY}/save/${meta.id}`, content)
+      index = [...index, meta]
+      moved += 1
+    }
+    if (moved > 0) {
+      localStorage.setItem(newIndexKey, JSON.stringify(index))
+    }
+  } catch {
+    /* 迁移失败不阻断使用，旧数据仍在旧键里 */
+  }
+  return moved
 }
 
 /* --------------------------------------------------------------- 导出 */

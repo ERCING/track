@@ -35,10 +35,13 @@ import { addHours, latestSynopticTime } from './lib/time.js'
 import { clamp, constrainView, createViewport, wrapLon } from './lib/projection.js'
 import {
   createStorm,
+  countLegacySaves,
   downloadBlob,
   downloadText,
+  findLegacyProject,
   listSaves,
   loadLocal,
+  migrateLegacySaves,
   parseProject,
   readSave,
   reassignIds,
@@ -119,6 +122,11 @@ export default function App() {
   const [gridEditId, setGridEditId] = useState(null)
   const [animOpen, setAnimOpen] = useState(false)
   const [excludedIds, setExcludedIds] = useState(() => new Set())
+  // 旧版存储键里找到的工程（仅当本次启动没有可恢复的新版草稿时提示）
+  const [legacyProject, setLegacyProject] = useState(null)
+  const [legacySaveCount, setLegacySaveCount] = useState(0)
+  // 「忽略」后不再提示：旧数据仍在旧键里，之后可用「打开工程」找回
+  const [legacyDismissed, setLegacyDismissed] = useState(false)
   const [display, setDisplay] = useState({
     showGrid: true,
     showTrackNames: false,
@@ -169,7 +177,15 @@ export default function App() {
 
   useEffect(() => {
     const local = loadLocal()
-    if (!local) return
+    if (!local) {
+      // 新版草稿不存在时才找旧版数据，避免覆盖正在编辑的内容
+      const legacy = findLegacyProject()
+      if (legacy) {
+        setLegacyProject(legacy)
+        setLegacySaveCount(countLegacySaves())
+      }
+      return
+    }
     stormHistory.reset(local.storms)
     setActiveStormId(local.storms[0]?.id || null)
     if (local.view) {
@@ -441,6 +457,32 @@ export default function App() {
     },
     [activeId, commitStorms],
   )
+
+  /** 载入旧版存储键里的工程：一次 commit，整段可撤销；旧数据本身不删除 */
+  const loadLegacyProject = useCallback(() => {
+    if (!legacyProject) return
+    const stormsIn = reassignIds(legacyProject.payload.storms)
+    commitStorms(stormsIn)
+    setActiveStormId(stormsIn[0]?.id || null)
+    setSelectedId(null)
+    setEditing(null)
+    setPending(null)
+    setExcludedIds(new Set())
+    const restoredView = legacyProject.payload.view
+    if (restoredView) {
+      pendingViewRef.current = restoredView
+      if (mapSize) setView(constrainView(restoredView, mapSize.width, mapSize.height))
+    }
+    const moved = migrateLegacySaves()
+    setSaves(listSaves())
+    setLegacyProject(null)
+    setNotice({
+      text: `已载入旧版工程（${stormsIn.length} 条路径 · ${stormsIn.reduce((sum, storm) => sum + storm.points.length, 0)} 个报点）${moved ? `，并迁移了 ${moved} 个软件内存档` : ''}`,
+      action: { label: '撤销', run: () => undo(stormsIn) },
+    })
+  }, [commitStorms, legacyProject, mapSize, undo])
+
+  const dismissLegacyProject = useCallback(() => setLegacyDismissed(true), [])
 
   const newProject = useCallback(() => {
     const total = storms.reduce((sum, storm) => sum + storm.points.length, 0)
@@ -1270,6 +1312,22 @@ export default function App() {
                   {notice.action.label}
                 </button>
               )}
+            </div>
+          )}
+
+          {legacyProject && !legacyDismissed && (
+            <div className="notice notice-legacy">
+              <span>
+                检测到旧版「台风路径报点工具」留下的工程（{legacyProject.payload.storms.length} 条路径 ·{' '}
+                {legacyProject.payload.storms.reduce((sum, storm) => sum + storm.points.length, 0)} 个报点
+                {legacySaveCount > 0 ? ` · ${legacySaveCount} 个软件内存档` : ''}）。载入会用旧工程替换当前视图。
+              </span>
+              <button type="button" className="link-btn" onClick={loadLegacyProject}>
+                载入旧工程
+              </button>
+              <button type="button" className="link-btn" onClick={dismissLegacyProject}>
+                忽略
+              </button>
             </div>
           )}
 
