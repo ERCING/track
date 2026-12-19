@@ -127,6 +127,10 @@ export default function App() {
   })
 
   const mapSizeRef = useRef({ width: 1000, height: 700 })
+  // 地图实际尺寸（MapCanvas 上报后才有）；恢复草稿的视野要等它到了再约束
+  const [mapSize, setMapSize] = useState(null)
+  const pendingViewRef = useRef(null)
+  const autoSaveWarnedRef = useRef(false)
   const fileInputRef = useRef(null)
   const bdeckInputRef = useRef(null)
 
@@ -167,15 +171,31 @@ export default function App() {
     stormHistory.reset(local.storms)
     setActiveStormId(local.storms[0]?.id || null)
     if (local.view) {
-      setView(constrainView(local.view, mapSizeRef.current.width, mapSizeRef.current.height))
+      // 真实画布尺寸要等 MapCanvas 挂载后才上报，这里先记下，等尺寸到了再约束
+      pendingViewRef.current = local.view
     }
     // 仅在首次挂载时恢复本地草稿
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
   useEffect(() => {
+    if (!mapSize || !pendingViewRef.current) return
+    const restored = pendingViewRef.current
+    pendingViewRef.current = null
+    setView(constrainView(restored, mapSize.width, mapSize.height))
+  }, [mapSize])
+
+  useEffect(() => {
     const timer = setTimeout(() => {
-      saveLocal(serializeProject(storms, view))
+      const saved = saveLocal(serializeProject(storms, view))
+      if (saved) {
+        autoSaveWarnedRef.current = false
+        return
+      }
+      // 只提示一次，避免之后每次改动都弹一遍；保存恢复成功后重新允许提示
+      if (autoSaveWarnedRef.current) return
+      autoSaveWarnedRef.current = true
+      setNotice({ text: '自动保存失败：浏览器本地存储不可用或空间已满，请用「导出工程」备份当前数据' })
     }, 400)
     return () => clearTimeout(timer)
   }, [storms, view])
@@ -239,14 +259,17 @@ export default function App() {
 
   const nextTime = useCallback(() => {
     const points = activeStorm ? activeStorm.points : []
-    if (!points.length) return latestSynopticTime()
-    const last = points[points.length - 1].time
-    return last ? addHours(last, 6) : latestSynopticTime()
+    const times = points.map((point) => point.time).filter(Boolean)
+    if (!times.length) return latestSynopticTime()
+    // 取最大的时间而不是数组最后一个：路径可能没有按时间排序
+    const latest = times.reduce((max, time) => (String(time) > String(max) ? time : max))
+    return addHours(latest, 6)
   }, [activeStorm])
 
   const handleViewChange = useCallback((next) => setView(next), [])
   const handleSizeChange = useCallback((size) => {
     mapSizeRef.current = size
+    setMapSize((prev) => (prev && prev.width === size.width && prev.height === size.height ? prev : { width: size.width, height: size.height }))
   }, [])
 
   /* ------------------------------------------------------------ 报点操作 */
@@ -678,9 +701,13 @@ export default function App() {
     (id) => {
       const meta = saves.find((item) => item.id === id)
       if (!window.confirm(`确定删除存档「${meta?.name || '未命名存档'}」吗？删除后无法恢复。`)) return
-      setSaves(removeSave(id))
-      setActiveSave((current) => (current && current.id === id ? null : current))
-      setNotice({ text: '已删除存档' })
+      try {
+        setSaves(removeSave(id))
+        setActiveSave((current) => (current && current.id === id ? null : current))
+        setNotice({ text: '已删除存档' })
+      } catch (error) {
+        setNotice({ text: error?.message || String(error) })
+      }
     },
     [saves],
   )

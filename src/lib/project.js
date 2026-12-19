@@ -132,11 +132,13 @@ export function parseProject(text) {
   }
 }
 
+/** 写入本地草稿；返回是否成功（隐私模式、存储已满等情况下 localStorage 会抛异常） */
 export function saveLocal(payload) {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(payload))
+    return true
   } catch {
-    /* 隐私模式等场景下 localStorage 不可用，忽略即可 */
+    return false
   }
 }
 
@@ -174,7 +176,7 @@ function writeSavesIndex(list) {
   try {
     localStorage.setItem(SAVES_INDEX_KEY, JSON.stringify(list))
   } catch {
-    /* localStorage 不可用时忽略 */
+    throw new Error('保存失败：本地存储空间不足或被禁用')
   }
 }
 
@@ -189,8 +191,15 @@ export function listSaves() {
  */
 export function writeSave({ id, name, payload }) {
   const saveId = id || newId('save')
+  const itemKey = `${SAVE_ITEM_PREFIX}${saveId}`
+  let previous = null
   try {
-    localStorage.setItem(`${SAVE_ITEM_PREFIX}${saveId}`, JSON.stringify(payload))
+    previous = localStorage.getItem(itemKey)
+  } catch {
+    previous = null
+  }
+  try {
+    localStorage.setItem(itemKey, JSON.stringify(payload))
   } catch {
     throw new Error('保存失败：本地存储空间不足或被禁用')
   }
@@ -203,7 +212,18 @@ export function writeSave({ id, name, payload }) {
     trackCount: payload.storms.length,
     pointCount,
   })
-  writeSavesIndex(list)
+  try {
+    writeSavesIndex(list)
+  } catch (error) {
+    // 索引没写进去就把刚写入的内容回滚，避免留下列表里看不到的孤儿存档
+    try {
+      if (previous === null) localStorage.removeItem(itemKey)
+      else localStorage.setItem(itemKey, previous)
+    } catch {
+      /* 回滚失败也只能把原始错误抛给调用方 */
+    }
+    throw error
+  }
   return { id: saveId, list: listSaves() }
 }
 
@@ -227,7 +247,7 @@ export function removeSave(id) {
   try {
     localStorage.removeItem(`${SAVE_ITEM_PREFIX}${id}`)
   } catch {
-    /* 忽略 */
+    throw new Error('删除失败：本地存储不可用')
   }
   writeSavesIndex(readSavesIndex().filter((item) => item.id !== id))
   return listSaves()
