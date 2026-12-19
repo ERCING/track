@@ -1309,3 +1309,16 @@ select {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* F13 风格动画：成片是深色画面，舞台底色跟着变暗 */
+.anim-stage.f13-stage {
+  background: #0b1133;
+  border-color: #1b2350;
+}
+
+.anim-hint {
+  margin-top: 8px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--muted);
+}

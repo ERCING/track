@@ -8,6 +8,7 @@ import SavePanel from './components/SavePanel.jsx'
 import BdeckPanel from './components/BdeckPanel.jsx'
 import GridEditor from './components/GridEditor.jsx'
 import AnimationPanel from './components/AnimationPanel.jsx'
+import F13AnimationPanel from './components/F13AnimationPanel.jsx'
 import { useHistory } from './hooks/useHistory.js'
 import { formatAce, totalAce } from './lib/ace.js'
 import { createBackground, loadBasemap } from './lib/basemap.js'
@@ -121,6 +122,7 @@ export default function App() {
   // 正在用表格批量编辑的路径 id
   const [gridEditId, setGridEditId] = useState(null)
   const [animOpen, setAnimOpen] = useState(false)
+  const [f13Open, setF13Open] = useState(false)
   const [excludedIds, setExcludedIds] = useState(() => new Set())
   // 旧版存储键里找到的工程（仅当本次启动没有可恢复的新版草稿时提示）
   const [legacyProject, setLegacyProject] = useState(null)
@@ -1012,6 +1014,14 @@ export default function App() {
           >
             路径动画
           </button>
+          <button
+            type="button"
+            className="btn"
+            onClick={() => setF13Open(true)}
+            title="F13 成片风格：整季时间轴、气旋图标、日期环、ACE 进度条，可导出 WebM"
+          >
+            气旋季动画
+          </button>
           <button type="button" className="btn" onClick={exportCsv}>
             导出坐标
           </button>
@@ -1414,6 +1424,10 @@ export default function App() {
           frameHeight={mapSize?.height || mapSizeRef.current.height}
           onClose={() => setAnimOpen(false)}
         />
+      )}
+
+      {f13Open && (
+        <F13AnimationPanel storms={exportStorms} basemap={basemap} onClose={() => setF13Open(false)} />
       )}
     </div>
   )

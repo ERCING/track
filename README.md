@@ -49,6 +49,7 @@ npm run app:setup  # 安装程序   release/*-setup.exe
 | `Delete` | 删除选中的报点 |
 | `Enter` | 编辑选中的报点 |
 | 顶栏「路径动画」 | 按报点时间回放路径：空格播放 / 暂停，拖进度条逐帧查看，可导出 WebM |
+| 顶栏「气旋季动画」 | F13 成片风格：整季时间轴、气旋图标沿路径移动、日期环、ACE 进度条与片尾峰值横条，可导出 720p/1080p WebM |
 
 ## 数据格式
 
@@ -103,6 +104,8 @@ src/
     storm.js       系统性质、强度等级与配色
     storm-icons.js F13 风格风暴图标生成器（自绘 SVG，三层可叠加）
     animation.js   路径动画时间轴与逐帧采样（纯函数）
+    f13-animation.js 气旋季动画：整季时间轴、自动取景、强度/ACE 采样（纯函数）
+    f13-scene.js   气旋季动画的 Canvas 绘制层（深色地图、日期环、ACE 条、片尾横条）
     time.js        UTC 时间字段处理
     project.js     工程文件读写、软件内存档、CSV
 electron/      Electron 主进程（app:// 协议、另存为对话框、单实例）
