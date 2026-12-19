@@ -43,14 +43,11 @@ function validate(form, date) {
 export default function PointPanel({ mode, draft, onSubmit, onDelete, onCancel }) {
   const [form, setForm] = useState(draft)
   const [errors, setErrors] = useState({})
-  // 风速是否由强度等级自动填写；用户一旦手填就不再覆盖
-  const [windAuto, setWindAuto] = useState(mode === 'create')
   const firstFieldRef = useRef(null)
 
   useEffect(() => {
     setForm(draft)
     setErrors({})
-    setWindAuto(mode === 'create')
   }, [draft, mode])
 
   useEffect(() => {
@@ -82,16 +79,15 @@ export default function PointPanel({ mode, draft, onSubmit, onDelete, onCancel }
     setForm((prev) => ({
       ...prev,
       intensity: key,
-      // 只在风速为空或上次是自动填写时才覆盖，避免抹掉用户手填的值
-      wind: (prev.wind === '' || windAuto) && representative !== null ? String(representative) : prev.wind,
+      // 选强度是明确的操作：填入该等级的代表风速，否则提交时风速反推会把强度改回去；
+      // 选「强度未知」则清空风速
+      wind: representative === null ? '' : String(representative),
     }))
-    setWindAuto(true)
   }
 
   const changeWind = (value) => {
     const derived = intensityFromWind(value)
     setForm((prev) => ({ ...prev, wind: value, ...(derived ? { intensity: derived } : {}) }))
-    setWindAuto(false)
   }
 
   const handleSubmit = (event) => {
