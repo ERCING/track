@@ -1,8 +1,10 @@
 /**
  * F13 风格风暴图标（自绘，原创矢量）。
  *
- * 设计参考了 Force Thirteen 成片里「发光旋涡 + 等级字母」的视觉语言，但所有路径都由本模块
- * 参数化生成，不含任何第三方素材；配色采用社区重制版实测的荧光色表（见 ICON_LEVELS）。
+ * 设计参考了 Force Thirteen 成片里「发光旋涡 + 等级字母」的视觉语言：圆盘后面垫着八片同色
+ * 风车叶片——两片相隔 180° 的大火焰叶（上下各一），外加六片贴盘缘甩出的弯月薄瓣，衬在圆形
+ * 光晕上。所有路径都由本模块参数化生成，不含任何第三方素材；配色采用社区重制版实测的荧光
+ * 色表（见 ICON_LEVELS）。
  *
  * 图标拆成可独立叠加的三层，方便做旋转动画：
  *   storm —— 发光旋涡主体（每帧左转约 3°）
@@ -28,22 +30,23 @@ export const ICON_ROTATION = {
  *   glyph  —— 等级字颜色（主色的加深版，落在白色风眼上）
  *   text   —— 图标中央的等级字样
  *   rings  —— 外圈弧线层数：0 无、1 内圈、2 内圈 + 外圈（C4+ 的 extra arcs）
- *   disc / eye / reach / sweep / width —— 主体圆盘半径、风眼半径、旋臂外端半径、旋臂扫过角度、旋臂最大宽度
+ *   disc   —— 主体圆盘半径（花瓣/光晕都按它等比缩放）
+ *   eye    —— 风眼半径（约 0.61 × disc，与社区样本一致）
  */
 export const ICON_LEVELS = {
-  TD: { name: '热带低压', color: '#008dff', glyph: '#0061bf', text: 'TD', rings: 0, disc: 28, eye: 17, reach: 38, sweep: 125, width: 8.5 },
-  TS: { name: '热带风暴', color: '#00ff16', glyph: '#00bf10', text: 'TS', rings: 0, disc: 29, eye: 18, reach: 39, sweep: 135, width: 9 },
-  C1: { name: '一级台风', color: '#ffdf00', glyph: '#bfa900', text: '1', rings: 0, disc: 30, eye: 18.5, reach: 40, sweep: 140, width: 9.2 },
-  C2: { name: '二级台风', color: '#ffa000', glyph: '#bf8000', text: '2', rings: 1, disc: 30, eye: 18.5, reach: 41, sweep: 145, width: 9.4 },
-  C3: { name: '三级台风', color: '#ff6b00', glyph: '#bf5c00', text: '3', rings: 1, disc: 30, eye: 19, reach: 42, sweep: 150, width: 9.6 },
-  C4: { name: '四级台风', color: '#ff0000', glyph: '#bf0000', text: '4', rings: 2, disc: 30, eye: 19, reach: 43, sweep: 155, width: 9.8 },
-  C5: { name: '五级台风', color: '#ff0099', glyph: '#bf0081', text: '5', rings: 2, disc: 30, eye: 19, reach: 43, sweep: 160, width: 10 },
-  SD: { name: '副热带低压', color: '#5c00ff', glyph: '#4200bf', text: 'SD', rings: 0, disc: 28, eye: 17, reach: 38, sweep: 125, width: 8.5 },
-  SS: { name: '副热带风暴', color: '#c1ffc6', glyph: '#8fbf93', text: 'SS', rings: 0, disc: 29, eye: 18, reach: 39, sweep: 135, width: 9 },
-  EX: { name: '温带气旋', color: '#00ff15', glyph: '#000000', text: 'EX', rings: 0, disc: 29, eye: 18, reach: 39, sweep: 135, width: 9 },
-  L: { name: '低压区', color: '#7df9ff', glyph: '#000000', text: 'L', rings: 0, disc: 28, eye: 17, reach: 38, sweep: 125, width: 8.5 },
-  R: { name: '残余低涡', color: '#818181', glyph: '#000000', text: 'R', rings: 0, disc: 28, eye: 17, reach: 38, sweep: 125, width: 8.5 },
-  UN: { name: '强度未知', color: '#c0c0c0', glyph: '#444444', text: '?', rings: 0, disc: 28, eye: 17, reach: 38, sweep: 125, width: 8.5 },
+  TD: { name: '热带低压', color: '#008dff', glyph: '#0061bf', text: 'TD', rings: 0, disc: 28, eye: 17.1 },
+  TS: { name: '热带风暴', color: '#00ff16', glyph: '#00bf10', text: 'TS', rings: 0, disc: 29, eye: 17.7 },
+  C1: { name: '一级台风', color: '#ffdf00', glyph: '#bfa900', text: '1', rings: 0, disc: 30, eye: 18.3 },
+  C2: { name: '二级台风', color: '#ffa000', glyph: '#bf8000', text: '2', rings: 1, disc: 30, eye: 18.3 },
+  C3: { name: '三级台风', color: '#ff6b00', glyph: '#bf5c00', text: '3', rings: 1, disc: 30, eye: 18.3 },
+  C4: { name: '四级台风', color: '#ff0000', glyph: '#bf0000', text: '4', rings: 2, disc: 30, eye: 18.3 },
+  C5: { name: '五级台风', color: '#ff0099', glyph: '#bf0081', text: '5', rings: 2, disc: 30, eye: 18.3 },
+  SD: { name: '副热带低压', color: '#5c00ff', glyph: '#4200bf', text: 'SD', rings: 0, disc: 28, eye: 17.1 },
+  SS: { name: '副热带风暴', color: '#c1ffc6', glyph: '#8fbf93', text: 'SS', rings: 0, disc: 29, eye: 17.7 },
+  EX: { name: '温带气旋', color: '#00ff15', glyph: '#000000', text: 'EX', rings: 0, disc: 29, eye: 17.7 },
+  L: { name: '低压区', color: '#7df9ff', glyph: '#000000', text: 'L', rings: 0, disc: 28, eye: 17.1 },
+  R: { name: '残余低涡', color: '#818181', glyph: '#000000', text: 'R', rings: 0, disc: 28, eye: 17.1 },
+  UN: { name: '强度未知', color: '#c0c0c0', glyph: '#444444', text: '?', rings: 0, disc: 28, eye: 17.1 },
 }
 
 /** 展示/生成用的等级顺序 */
@@ -74,22 +77,80 @@ function closedPath(outer, inner) {
 }
 
 /**
- * 一条对数螺旋臂：从风眼边缘(r0)向外甩到 reach，扫过 sweep 度。
- * 带宽用 sin(πt)^0.7 做两端收尖，看起来像气旋的螺旋雨带。
+ * 风暴主体几何：圆盘后面八片同色叶片的极坐标参数（都是「外缘曲线去、内缘曲线回」的闭合瓣）。
+ * 所有半径都先按盘半径 disc 归一，再乘回去；叶片根部一律落在 r < disc 的内部，被圆盘盖住，
+ * 只露出探出盘缘的部分（绘制顺序：光晕 → 六片弯月瓣 → 两片大火焰叶 → 圆盘 → 风眼）。
+ *
+ * 花瓣的极坐标轮廓来自对 F13 样本逐角度扫描的实测：每片瓣在一个角度窗口内从盘缘出发，
+ * 外缘半径随扫角升高、内缘半径同步抬升，两端薄中间厚，整体顺时针甩出。
  */
-function armPath(a0, level) {
-  const { disc, reach, sweep, width } = level
-  const r0 = disc * 0.42
-  const steps = 28
+export const STORM_SHAPE = {
+  maxReach: 49, // 画布内允许的最大伸出半径（100×100 画布，圆心 50）
+  blade: {
+    count: 2, // 两片大火焰叶，相隔 180°
+    offset: 198, // 第一片起始角（另一片 +180°，即 18°）
+    sweep: 83, // 从起始角扫到叶尖的角度
+    base: 0.95, // 起始角处外缘半径 / disc（此时还略埋进盘缘）
+    lift: 0.735, // 外缘额外抬升量 / disc
+    bend: 1.68, // 外缘半径随扫角外扩的指数（越靠近叶尖张得越快）
+    core: 0.12, // 内缘收拢后的最小半径 / disc
+    coreLift: 0.34, // 起始角处内缘高出的量 / disc
+    coreDecay: 7, // 内缘收回盘心的衰减速度
+  },
+  thorns: {
+    count: 6, // 六片沿缘弯月薄瓣
+    starts: [40, 100, 165, 225, 280, 340], // 每片的起始角（与样本实测一致）
+    sweeps: [65, 65, 65, 60, 65, 65], // 每片扫过的角度
+    base: 0.932, // 瓣根半径 / disc
+    outerLift: 0.248, // 外缘最大抬升 / disc
+    outerBend: 0.6, // 外缘抬升曲线指数
+    innerLift: 0.205, // 内缘最大抬升 / disc
+    innerBend: 2.4, // 内缘抬升曲线指数（后段才追上来，两端合拢成尖）
+  },
+}
+
+/**
+ * 两片大火焰叶之一：起始角 a0 起顺时针扫 blade.sweep 度。
+ * 外缘 R(u) = disc·min(base + lift·u^bend, maxReach/disc)，u 为归一化扫角；
+ * 内缘 r(u) = disc·(core + coreLift·e^(−coreDecay·u))，几乎贴着盘心出发再收回。
+ * 可见部分只是外缘探出 disc 的那一大弯，以及叶尖处沿径向切回盘内的那条边。
+ */
+function bladePath(a0, level) {
+  const { disc } = level
+  const b = STORM_SHAPE.blade
+  const cap = STORM_SHAPE.maxReach / disc
+  const steps = 32
   const outer = []
   const inner = []
   for (let i = 0; i <= steps; i++) {
-    const t = i / steps
-    const ang = a0 + sweep * t
-    const r = r0 + (reach - r0) * t
-    const w = width * Math.pow(Math.sin(Math.PI * t), 0.7)
-    outer.push(polar(r + w / 2, ang))
-    inner.push(polar(r - w / 2, ang))
+    const u = i / steps
+    const ang = a0 + b.sweep * u
+    const rOut = disc * Math.min(b.base + b.lift * Math.pow(u, b.bend), cap)
+    const rIn = disc * (b.core + b.coreLift * Math.exp(-b.coreDecay * u))
+    outer.push(polar(rOut, ang))
+    inner.push(polar(rIn, ang))
+  }
+  return closedPath(outer, inner)
+}
+
+/**
+ * 沿缘弯月薄瓣之一：起始角 a0 起顺时针扫 sweep 度。
+ * 外缘 R(v) = disc·(base + outerLift·v^outerBend)，内缘 r(v) = disc·(base + innerLift·v^innerBend)。
+ * 两者在 v=0 处同点（瓣根贴在盘缘内一点点），到 v=1 处几乎合拢成尖，最大厚度约 0.11·disc。
+ */
+function thornPath(a0, sweep, level) {
+  const { disc } = level
+  const t = STORM_SHAPE.thorns
+  const steps = 22
+  const outer = []
+  const inner = []
+  for (let i = 0; i <= steps; i++) {
+    const v = i / steps
+    const ang = a0 + sweep * v
+    const rOut = disc * (t.base + t.outerLift * Math.pow(v, t.outerBend))
+    const rIn = disc * (t.base + t.innerLift * Math.pow(v, t.innerBend))
+    outer.push(polar(rOut, ang))
+    inner.push(polar(rIn, ang))
   }
   return closedPath(outer, inner)
 }
@@ -120,35 +181,26 @@ function prefixOf(key) {
 export function stormMarkup(key) {
   const level = ICON_LEVELS[key]
   const p = prefixOf(key)
+  const s = STORM_SHAPE
+  const glowR = round2(Math.min(level.disc * 1.6, s.maxReach - 1))
   const out = []
   out.push(
-    `<defs><radialGradient id="${p}-glow" gradientUnits="userSpaceOnUse" cx="50" cy="50" r="48">` +
+    `<defs><radialGradient id="${p}-glow" gradientUnits="userSpaceOnUse" cx="50" cy="50" r="${num(glowR)}">` +
       `<stop offset="0" stop-color="${level.color}" stop-opacity="0.9"/>` +
       `<stop offset="0.45" stop-color="${level.color}" stop-opacity="0.5"/>` +
       `<stop offset="1" stop-color="${level.color}" stop-opacity="0"/></radialGradient></defs>`,
   )
-  out.push(`<circle cx="50" cy="50" r="48" fill="url(#${p}-glow)"/>`)
-  for (let i = 0; i < 3; i++) {
-    out.push(`<path d="${armPath(-20 + i * 120, level)}" fill="${level.color}"/>`)
+  out.push(`<circle cx="50" cy="50" r="${num(glowR)}" fill="url(#${p}-glow)"/>`)
+  // 六片沿缘弯月薄瓣
+  for (let i = 0; i < s.thorns.count; i++) {
+    out.push(`<path d="${thornPath(s.thorns.starts[i], s.thorns.sweeps[i], level)}" fill="${level.color}"/>`)
   }
+  // 两片相差 180° 的大火焰叶
+  for (let i = 0; i < s.blade.count; i++) {
+    out.push(`<path d="${bladePath(s.blade.offset + (360 / s.blade.count) * i, level)}" fill="${level.color}"/>`)
+  }
+  // 圆盘盖住花瓣的根部，只留盘缘外的部分
   out.push(`<circle cx="50" cy="50" r="${num(level.disc)}" fill="${level.color}"/>`)
-
-  // 圆盘上的两道白色高光弧（与旋臂同向，一端渐隐）
-  const hr = level.disc - 4.2
-  const arcs = [
-    [200, 320],
-    [20, 140],
-  ]
-  const defs = []
-  arcs.forEach(([a0, a1], i) => {
-    const id = `${p}-hl${i}`
-    defs.push(fadeGradient(id, '#ffffff', polar(hr, a0), polar(hr, a1), 0.95))
-    out.push(
-      `<path d="${arcPath(hr, a0, a1)}" fill="none" stroke="url(#${id})" stroke-width="${num(level.disc * 0.1)}" stroke-linecap="round"/>`,
-    )
-  })
-  out.push(`<defs>${defs.join('')}</defs>`)
-
   // 白色风眼
   out.push(`<circle cx="50" cy="50" r="${num(level.eye)}" fill="#fffcff"/>`)
   return out.join('')
@@ -173,7 +225,7 @@ export function ringsMarkup(key) {
   arc(45.5, 200, 335, 6.2, 0.95)
   arc(45.5, 20, 155, 6.2, 0.95)
   if (level.rings >= 2) {
-    // 外圈：C4/C5 的 extra arcs（外雨带），细弧贴边
+    // 外圈：C4/C5 的 extra arcs（外围雨带），细弧贴边
     arc(48.8, 150, 215, 1.8, 0.9)
     arc(48.8, 270, 335, 1.8, 0.9)
     arc(48.8, 30, 95, 1.8, 0.9)
@@ -225,7 +277,7 @@ export function stormIconSvg(key, { size = ICON_VIEW } = {}) {
 
 /**
  * 报点 → 图标等级键。
- * 优先看系统性质（副热带 / 温带 / 扰动 / 残余各有专属图标），其余按强度取 TD…C5。
+ * 优先看系统性质（副热带 / 温带 / 扰动 / 残余各有专属图标），其余按强度取 TD–C5。
  */
 export function iconKeyFor(point) {
   if (!point) return 'UN'

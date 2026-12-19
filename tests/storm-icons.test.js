@@ -8,6 +8,7 @@ import {
   ICON_LAYERS,
   ICON_LEVELS,
   ICON_ROTATION,
+  STORM_SHAPE,
   glyphMarkup,
   iconKeyFor,
   ringsMarkup,
@@ -113,6 +114,28 @@ test('三层标记共用 100×100 坐标系且圆心在 (50, 50)', () => {
 
 test('动画参数：主体 3°/帧、弧线 4°/帧、30fps', () => {
   assert.deepEqual(ICON_ROTATION, { fps: 30, stormDegPerFrame: 3, ringsDegPerFrame: 4 })
+})
+
+test('主体结构：两片大火焰叶 + 六片沿盘缘弯月薄瓣，全部用主色填充', () => {
+  assert.equal(STORM_SHAPE.blade.count, 2)
+  assert.equal(STORM_SHAPE.thorns.count, 6)
+  // 六片薄瓣首尾大致均匀铺满盘缘，且每片角度窗口都落在合理范围内
+  assert.deepEqual(
+    STORM_SHAPE.thorns.starts.map((s, i) => s + STORM_SHAPE.thorns.sweeps[i]),
+    [105, 165, 230, 285, 345, 405],
+  )
+  for (const key of ICON_KEYS) {
+    const storm = stormMarkup(key)
+    const fill = ICON_LEVELS[key].color
+    const paths = storm.match(new RegExp(`<path d="[^"]+" fill="${fill}"/>`, 'g')) || []
+    // 前 6 条是弯月瓣、后 2 条是大火焰叶；不再有白色高光弧之类的其它 path
+    assert.equal(paths.length, STORM_SHAPE.thorns.count + STORM_SHAPE.blade.count, key)
+    assert.equal((storm.match(/<path /g) || []).length, paths.length, key)
+    // 光晕、圆盘、风眼三个圆
+    assert.equal((storm.match(/<circle /g) || []).length, 3, key)
+    // 圆盘压在花瓣前面：最后一个圆是风眼，倒数第二个是圆盘
+    assert.ok(storm.endsWith(`<circle cx="50" cy="50" r="${ICON_LEVELS[key].eye}" fill="#fffcff"/>`), key)
+  }
 })
 
 test('public/storm-icons 下的素材与模块输出一致（先跑 build-storm-icons）', () => {
