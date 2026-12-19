@@ -1204,3 +1204,94 @@ select {
   line-height: 1.6;
   color: var(--muted);
 }
+
+/* ------------------------------------------------------------ 路径动画 */
+
+.modal-anim {
+  width: min(1000px, 100%);
+}
+
+.anim-note {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.anim-body {
+  padding-bottom: 12px;
+}
+
+.anim-stage {
+  line-height: 0;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  overflow: hidden;
+  background: #dfe8f0;
+}
+
+.anim-stage canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.anim-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.anim-controls input[type="range"] {
+  flex: 1 1 auto;
+  min-width: 100px;
+  accent-color: var(--accent);
+}
+
+.anim-time {
+  flex: 0 0 auto;
+  min-width: 160px;
+  text-align: right;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.anim-options {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  margin-top: 10px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.anim-options label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.anim-options select {
+  padding: 3px 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: 5px;
+  background: var(--panel);
+  font-size: 12px;
+}
+
+.anim-duration {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+}
+
+.anim-status {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

@@ -7,6 +7,7 @@ import ShapeSwatch from './components/ShapeSwatch.jsx'
 import SavePanel from './components/SavePanel.jsx'
 import BdeckPanel from './components/BdeckPanel.jsx'
 import GridEditor from './components/GridEditor.jsx'
+import AnimationPanel from './components/AnimationPanel.jsx'
 import { useHistory } from './hooks/useHistory.js'
 import { formatAce, totalAce } from './lib/ace.js'
 import { createBackground, loadBasemap } from './lib/basemap.js'
@@ -116,6 +117,7 @@ export default function App() {
   const [bdeckEditId, setBdeckEditId] = useState(null)
   // 正在用表格批量编辑的路径 id
   const [gridEditId, setGridEditId] = useState(null)
+  const [animOpen, setAnimOpen] = useState(false)
   const [excludedIds, setExcludedIds] = useState(() => new Set())
   const [display, setDisplay] = useState({
     showGrid: true,
@@ -526,6 +528,13 @@ export default function App() {
       height,
     )
   }, [])
+
+  /** 动画沿用 PNG 导出的取景规则：全部用当前视野，指定洋区则自动框到该洋区 */
+  const animationView = useMemo(() => {
+    if (exportBasin === ALL_BASINS) return view
+    const { width, height } = mapSize || mapSizeRef.current
+    return fitBasinView(exportStorms, width, height) || view
+  }, [exportBasin, exportStorms, fitBasinView, mapSize, view])
 
   const toggleExportTrack = useCallback((stormId) => {
     setExcludedIds((prev) => {
@@ -953,6 +962,14 @@ export default function App() {
           <button type="button" className="btn btn-primary" onClick={exportPng}>
             导出 PNG
           </button>
+          <button
+            type="button"
+            className="btn"
+            onClick={() => setAnimOpen(true)}
+            title="按报点时间回放路径，可导出 WebM 视频"
+          >
+            路径动画
+          </button>
           <button type="button" className="btn" onClick={exportCsv}>
             导出坐标
           </button>
@@ -1324,6 +1341,20 @@ export default function App() {
           storm={gridStorm}
           onApply={applyGridEdit}
           onClose={() => setGridEditId(null)}
+        />
+      )}
+
+      {animOpen && (
+        <AnimationPanel
+          storms={exportStorms}
+          basemap={basemap}
+          background={background}
+          mode={mode}
+          display={display}
+          view={animationView}
+          frameWidth={mapSize?.width || mapSizeRef.current.width}
+          frameHeight={mapSize?.height || mapSizeRef.current.height}
+          onClose={() => setAnimOpen(false)}
         />
       )}
     </div>
