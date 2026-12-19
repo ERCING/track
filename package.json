@@ -8,6 +8,7 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
+    "test": "node --test",
     "app": "vite build && electron .",
     "app:dir": "vite build && electron-builder --win --dir --config electron-builder.json",
     "app:setup": "vite build && electron-builder --win nsis --config electron-builder.json",
