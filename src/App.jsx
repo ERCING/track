@@ -752,6 +752,8 @@ export default function App() {
         const points = added.reduce((sum, storm) => sum + storm.points.length, 0)
         const notes = [`已导入 ${added.length} 条路径 / ${points} 个报点，追加在当前 ${storms.length} 条之后`]
         if (result.duplicates) notes.push(`合并同时次重复记录 ${result.duplicates} 行`)
+        if (result.conflicts.length) notes.push(`其中 ${result.conflicts.length} 个时次数值不一致，已保留先出现的一行`)
+        if (result.nonBest) notes.push(`忽略非 BEST 行 ${result.nonBest} 行`)
         if (result.skipped) notes.push(`跳过无法识别的 ${result.skipped} 行`)
         if (result.unknownStatus.length) notes.push(`未知状态码 ${result.unknownStatus.join('、')}`)
         setNotice({ text: notes.join('；'), action: { label: '撤销', run: undo } })

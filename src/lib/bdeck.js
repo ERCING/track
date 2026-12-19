@@ -126,12 +126,18 @@ function statusFor(point, basin) {
 
 /**
  * 解析 b-deck 文本。
- * 返回 { storms, skipped, duplicates, unknownStatus }，其中 skipped 为无法识别的行数。
+ * 返回 { storms, skipped, nonBest, duplicates, conflicts, unknownStatus }：
+ *   skipped    无法识别的行数
+ *   nonBest    技术列不是 BEST 的行数（预报/分析行不导入）
+ *   duplicates 同时次重复行数（风圈阈值不同导致，只保留先出现的一行）
+ *   conflicts  同时次但数值不一致的重复行，逐条记录保留值与丢弃值
  */
 export function parseBdeck(text) {
   const groups = new Map()
   const unknownStatus = new Set()
+  const conflicts = []
   let skipped = 0
+  let nonBest = 0
   let duplicates = 0
 
   for (const line of String(text ?? '').split(/\r?\n/)) {
@@ -139,6 +145,12 @@ export function parseBdeck(text) {
     const fields = line.split(',')
     if (fields.length < 11) {
       skipped += 1
+      continue
+    }
+    // 只取 BEST 行；CARQ / OFCL 等预报行不是实况报点
+    const tech = fields[4].trim().toUpperCase()
+    if (tech && tech !== 'BEST') {
+      nonBest += 1
       continue
     }
 
@@ -168,21 +180,40 @@ export function parseBdeck(text) {
     if (label) group.name = label
 
     // 同一时次的多行（风圈阈值不同）视为同一条报点
-    if (group.points.has(time)) {
+    const wind = toNumber(fields[8])
+    const pressure = toNumber(fields[9])
+    const type = STATUS_TO_TYPE[status] || 'TC'
+    const existing = group.points.get(time)
+    if (existing) {
       duplicates += 1
+      if (
+        lat !== existing.lat ||
+        lon !== existing.lon ||
+        wind !== existing.wind ||
+        pressure !== existing.pressure ||
+        type !== existing.type
+      ) {
+        conflicts.push({
+          basin,
+          number,
+          season,
+          time,
+          kept: { lat: existing.lat, lon: existing.lon, wind: existing.wind, pressure: existing.pressure, type: existing.type },
+          dropped: { lat, lon, wind, pressure, type },
+        })
+      }
       continue
     }
 
-    const wind = toNumber(fields[8])
     group.points.set(
       time,
       createPoint({
         lat,
         lon,
         time,
-        type: STATUS_TO_TYPE[status] || 'TC',
+        type,
         intensity: intensityFromWind(wind) || 'UN',
-        pressure: toNumber(fields[9]),
+        pressure,
         wind,
       }),
     )
@@ -197,7 +228,7 @@ export function parseBdeck(text) {
     points: [...group.points.values()].sort((a, b) => a.time.localeCompare(b.time)),
   }))
 
-  return { storms, skipped, duplicates, unknownStatus: [...unknownStatus] }
+  return { storms, skipped, nonBest, duplicates, conflicts, unknownStatus: [...unknownStatus] }
 }
 
 /**

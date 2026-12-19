@@ -91,6 +91,7 @@ export function intensityLabel(key) {
 
 /** 按风速反推萨菲尔-辛普森强度等级 */
 export function intensityFromWind(wind) {
+  if (wind === null || wind === undefined || wind === '') return null
   const w = Number(wind)
   if (!Number.isFinite(w) || w < 0) return null
   let result = 'TD'

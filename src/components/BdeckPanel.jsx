@@ -31,6 +31,9 @@ export default function BdeckPanel({ storm, onApply, onClose }) {
       groups: result.storms.length,
       count: result.storms.reduce((sum, item) => sum + item.points.length, 0),
       skipped: result.skipped,
+      nonBest: result.nonBest,
+      duplicates: result.duplicates,
+      conflicts: result.conflicts.length,
       unknownStatus: result.unknownStatus,
     }
   }, [text])
@@ -65,6 +68,9 @@ export default function BdeckPanel({ storm, onApply, onClose }) {
             <span>
               可应用 {parsed.count} 个报点
               {parsed.skipped ? `，${parsed.skipped} 行无法识别（会被忽略）` : ''}
+              {parsed.nonBest ? `，忽略非 BEST 行 ${parsed.nonBest} 行` : ''}
+              {parsed.duplicates ? `，同时次重复 ${parsed.duplicates} 行（保留先出现的一行）` : ''}
+              {parsed.conflicts ? `，其中 ${parsed.conflicts} 个时次数值不一致` : ''}
               {parsed.groups > 1 ? `，文本中有 ${parsed.groups} 组路径（只应用第一组）` : ''}
               {parsed.unknownStatus.length ? `，未知状态码 ${parsed.unknownStatus.join('、')}` : ''}
             </span>
