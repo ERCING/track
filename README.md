@@ -94,11 +94,27 @@ src/
     basins.js      洋区边界、跨洋区截断
     bdeck.js       ATCF b-deck 解析与序列化
     storm.js       系统性质、强度等级与配色
+    storm-icons.js F13 风格风暴图标生成器（自绘 SVG，三层可叠加）
     time.js        UTC 时间字段处理
     project.js     工程文件读写、软件内存档、CSV
 electron/      Electron 主进程（app:// 协议、另存为对话框、单实例）
 public/geo/    离线底图数据（卫星图金字塔 + 海岸线 / 国界）
+public/storm-icons/  F13 风格图标素材（主体 / 弧线 / 等级字三层 + 合一图标）
+scripts/build-storm-icons.mjs  重新生成图标素材与预览页
+docs/          调研文档与图标预览（storm-icons-preview.html / .png）
 ```
+
+## F13 风格风暴图标素材
+
+`src/lib/storm-icons.js` 参数化生成 13 个等级（TD/TS/C1–C5/SD/SS/EX/L/R/UN）的原创矢量图标，
+配色采用社区重制版实测的荧光色表，图形全部由代码绘制（无第三方素材）。每个等级拆成三层，
+便于旋转动画叠加：主体（3°/帧）、外圈弧线（4°/帧，仅 C2+，C4/C5 加 extra arcs）、等级字（静止）。
+
+```bash
+node scripts/build-storm-icons.mjs   # 重新生成 public/storm-icons/*.svg 与 docs/storm-icons-preview.html
+```
+
+预览见 `docs/storm-icons-preview.png`。图标目前是独立素材，尚未接入地图报点绘制（地图仍用 `storm.js` 的 Wikipedia 配色）。
 
 ## 底图数据来源与许可
 
