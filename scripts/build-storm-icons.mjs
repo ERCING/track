@@ -15,7 +15,9 @@ import { fileURLToPath } from 'node:url'
 import {
   ICON_KEYS,
   ICON_LEVELS,
+  ICON_MIN,
   ICON_ROTATION,
+  ICON_VIEW,
   glyphMarkup,
   ringsMarkup,
   stormIconLayerSvg,
@@ -47,7 +49,7 @@ const tiles = ICON_KEYS.map((key) => {
   const level = ICON_LEVELS[key]
   const rings = ringsMarkup(key)
   const svg =
-    `<svg class="icon" viewBox="0 0 100 100" role="img" aria-label="${level.name}">` +
+    `<svg class="icon" viewBox="${ICON_MIN} ${ICON_MIN} ${ICON_VIEW} ${ICON_VIEW}" role="img" aria-label="${level.name}">` +
     `<g><animateTransform attributeName="transform" type="rotate" from="0 50 50" to="-360 50 50" dur="${stormDur}s" repeatCount="indefinite"/>${stormMarkup(key)}</g>` +
     (rings
       ? `<g><animateTransform attributeName="transform" type="rotate" from="0 50 50" to="-360 50 50" dur="${ringsDur}s" repeatCount="indefinite"/>${rings}</g>`

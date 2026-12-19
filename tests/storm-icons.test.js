@@ -7,7 +7,9 @@ import {
   ICON_KEYS,
   ICON_LAYERS,
   ICON_LEVELS,
+  ICON_MIN,
   ICON_ROTATION,
+  ICON_VIEW,
   STORM_SHAPE,
   glyphMarkup,
   iconKeyFor,
@@ -99,7 +101,7 @@ test('每个等级的三层都生成合法 SVG，且不含 NaN', () => {
   }
 })
 
-test('三层标记共用 100×100 坐标系且圆心在 (50, 50)', () => {
+test('三层标记共用同一坐标系且圆心在 (50, 50)', () => {
   const storm = stormMarkup('C5')
   const glyph = glyphMarkup('C5')
   const rings = ringsMarkup('C5')
@@ -110,32 +112,40 @@ test('三层标记共用 100×100 坐标系且圆心在 (50, 50)', () => {
   assert.ok(storm.includes('id="si-C5-glow"'))
   assert.ok(rings.includes('id="si-C5-rg0"'))
   assert.notEqual(stormMarkup('TD').match(/id="[^"]+"/)[0], stormMarkup('C5').match(/id="[^"]+"/)[0])
+  // 画布留出余量装下翼尖：viewBox 从 ICON_MIN 开始、边长 ICON_VIEW
+  const svg = stormIconSvg('C5')
+  assert.ok(svg.includes(`viewBox="${ICON_MIN} ${ICON_MIN} ${ICON_VIEW} ${ICON_VIEW}"`))
 })
 
 test('动画参数：主体 3°/帧、弧线 4°/帧、30fps', () => {
   assert.deepEqual(ICON_ROTATION, { fps: 30, stormDegPerFrame: 3, ringsDegPerFrame: 4 })
 })
 
-test('主体结构：两片大火焰叶 + 六片沿盘缘弯月薄瓣，全部用主色填充', () => {
-  assert.equal(STORM_SHAPE.blade.count, 2)
-  assert.equal(STORM_SHAPE.thorns.count, 6)
-  // 六片薄瓣首尾大致均匀铺满盘缘，且每片角度窗口都落在合理范围内
-  assert.deepEqual(
-    STORM_SHAPE.thorns.starts.map((s, i) => s + STORM_SHAPE.thorns.sweeps[i]),
-    [105, 165, 230, 285, 345, 405],
-  )
+test('主体结构：两片相隔 180° 的月牙翼（外缘大圆 A + 内缘切圆 B），全部用主色填充', () => {
+  assert.equal(STORM_SHAPE.wing.count, 2)
+  assert.deepEqual(STORM_SHAPE.wing.offsets, [0, 180])
   for (const key of ICON_KEYS) {
     const storm = stormMarkup(key)
     const fill = ICON_LEVELS[key].color
-    const paths = storm.match(new RegExp(`<path d="[^"]+" fill="${fill}"/>`, 'g')) || []
-    // 前 6 条是弯月瓣、后 2 条是大火焰叶；不再有白色高光弧之类的其它 path
-    assert.equal(paths.length, STORM_SHAPE.thorns.count + STORM_SHAPE.blade.count, key)
-    assert.equal((storm.match(/<path /g) || []).length, paths.length, key)
+    const wings = storm.match(new RegExp(`<path d="[^"]+" fill="${fill}"/>`, 'g')) || []
+    assert.equal(wings.length, STORM_SHAPE.wing.count, key)
+    // 每片翼 = 外缘圆 A 弧 → 内缘圆 B 弧 → 藏在盘下的直弦
+    for (const w of wings) {
+      const d = (w.match(/ d="([^"]+)"/) || [])[1] || ''
+      assert.equal((d.match(/ A/g) || []).length, 2, key)
+      assert.ok(d.endsWith(' Z'), key)
+    }
+    // 另外两条 stroke path 是圆盘上的白色高光弧
+    assert.equal((storm.match(/stroke="url\(/g) || []).length, 2, key)
     // 光晕、圆盘、风眼三个圆
     assert.equal((storm.match(/<circle /g) || []).length, 3, key)
     // 圆盘压在花瓣前面：最后一个圆是风眼，倒数第二个是圆盘
     assert.ok(storm.endsWith(`<circle cx="50" cy="50" r="${ICON_LEVELS[key].eye}" fill="#fffcff"/>`), key)
   }
+  // 翼尖不超出画布：最远半径 = maxReach × disc，必须落在 viewBox 内
+  const maxDisc = Math.max(...ICON_KEYS.map((k) => ICON_LEVELS[k].disc))
+  const extreme = 50 + STORM_SHAPE.maxReach * maxDisc
+  assert.ok(extreme <= ICON_MIN + ICON_VIEW, `翼尖 ${extreme} 超出画布`)
 })
 
 test('public/storm-icons 下的素材与模块输出一致（先跑 build-storm-icons）', () => {

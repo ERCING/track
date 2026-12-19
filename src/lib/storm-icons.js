@@ -1,10 +1,11 @@
 /**
  * F13 风格风暴图标（自绘，原创矢量）。
  *
- * 设计参考了 Force Thirteen 成片里「发光旋涡 + 等级字母」的视觉语言：圆盘后面垫着八片同色
- * 风车叶片——两片相隔 180° 的大火焰叶（上下各一），外加六片贴盘缘甩出的弯月薄瓣，衬在圆形
- * 光晕上。所有路径都由本模块参数化生成，不含任何第三方素材；配色采用社区重制版实测的荧光
- * 色表（见 ICON_LEVELS）。
+ * 设计参考了 Force Thirteen 成片里「发光旋涡 + 等级字母」的视觉语言：圆盘后面伸出两片相隔
+ * 180° 的月牙翼（外缘是一段大圆弧、内缘被另一段圆弧切进去，像两片朝同方向甩出的火焰），
+ * 衬在圆形光晕上，盘面再叠两道白色高光弧。月牙翼的几何取自参考图逐像素反推的圆方程（见
+ * STORM_SHAPE.wing）；所有路径都由本模块参数化生成，不含任何第三方素材；配色采用社区重制版
+ * 实测的荧光色表（见 ICON_LEVELS）。
  *
  * 图标拆成可独立叠加的三层，方便做旋转动画：
  *   storm —— 发光旋涡主体（每帧左转约 3°）
@@ -14,8 +15,13 @@
  * 坐标系固定为 100 × 100，圆心在 (50, 50)。本模块是纯函数，Node 与浏览器都可直接引用。
  */
 
-/** 图标画布边长（viewBox 0 0 100 100） */
-export const ICON_VIEW = 100
+/**
+ * 图标画布：圆心固定在 (50, 50)，viewBox 是边长 ICON_VIEW、从 ICON_MIN 开始的方形。
+ * 月牙翼的翼尖最远伸到 1.853 × disc（disc 最大 30 → 55.6），所以画布要留出 10 个单位的余量，
+ * 用 -10 -10 120 120 的 viewBox 刚好装下，翼尖不会被裁掉。
+ */
+export const ICON_MIN = -10
+export const ICON_VIEW = 120
 
 /** 动画参数（与 Scratch 重制版实测一致：主体 3°/帧、弧线层 4°/帧、字母不转） */
 export const ICON_ROTATION = {
@@ -30,7 +36,7 @@ export const ICON_ROTATION = {
  *   glyph  —— 等级字颜色（主色的加深版，落在白色风眼上）
  *   text   —— 图标中央的等级字样
  *   rings  —— 外圈弧线层数：0 无、1 内圈、2 内圈 + 外圈（C4+ 的 extra arcs）
- *   disc   —— 主体圆盘半径（花瓣/光晕都按它等比缩放）
+ *   disc   —— 主体圆盘半径（月牙翼整套几何都按它等比缩放）
  *   eye    —— 风眼半径（约 0.61 × disc，与社区样本一致）
  */
 export const ICON_LEVELS = {
@@ -70,89 +76,92 @@ function pointStr(p) {
   return `${num(p[0])} ${num(p[1])}`
 }
 
-/** 把一组点连成闭合路径 */
-function closedPath(outer, inner) {
-  const pts = outer.concat(inner.slice().reverse())
-  return pts.map((p, i) => `${i === 0 ? 'M' : 'L'}${pointStr(p)}`).join(' ') + ' Z'
-}
-
 /**
- * 风暴主体几何：圆盘后面八片同色叶片的极坐标参数（都是「外缘曲线去、内缘曲线回」的闭合瓣）。
- * 所有半径都先按盘半径 disc 归一，再乘回去；叶片根部一律落在 r < disc 的内部，被圆盘盖住，
- * 只露出探出盘缘的部分（绘制顺序：光晕 → 六片弯月瓣 → 两片大火焰叶 → 圆盘 → 风眼）。
+ * 风暴主体几何：两片相隔 180° 的月牙翼（从 F13 参考图逐像素反推出来的圆方程，长度都按
+ * 圆盘半径 disc 归一）。
  *
- * 花瓣的极坐标轮廓来自对 F13 样本逐角度扫描的实测：每片瓣在一个角度窗口内从盘缘出发，
- * 外缘半径随扫角升高、内缘半径同步抬升，两端薄中间厚，整体顺时针甩出。
+ *   outer —— 外缘大圆 A：圆心 (cx, cy)·disc、半径 r·disc；A 包住整个圆盘，只在盘外露出薄薄
+ *            一圈，并朝翼尖方向越伸越远。
+ *   inner —— 内缘切口圆 B：圆心/半径同样是 disc 的倍数；B 咬掉 A 内侧的一块，留下一条
+ *            从翼尖弯回盘缘的内弧，翼尖就是 A、B 两圆的交点。
+ *   startAngle —— 外缘弧的起点所在的图标极角（0° 指向右，顺时针为正）。
+ *
+ * 翼 = 圆 A 外弧（起点 → 翼尖）+ 圆 B 内弧（翼尖 → 圆 B 与盘缘的交点）+ 一条藏在盘下的
+ * 直弦（回到起点）。翼根那段弦整个埋在圆盘里，被后画的圆盘盖住，所以只看见探出盘缘的月牙。
+ * 两片翼的形状完全相同，第二片是第一片绕圆心转 180°。
  */
 export const STORM_SHAPE = {
-  maxReach: 49, // 画布内允许的最大伸出半径（100×100 画布，圆心 50）
-  blade: {
-    count: 2, // 两片大火焰叶，相隔 180°
-    offset: 198, // 第一片起始角（另一片 +180°，即 18°）
-    sweep: 83, // 从起始角扫到叶尖的角度
-    base: 0.95, // 起始角处外缘半径 / disc（此时还略埋进盘缘）
-    lift: 0.735, // 外缘额外抬升量 / disc
-    bend: 1.68, // 外缘半径随扫角外扩的指数（越靠近叶尖张得越快）
-    core: 0.12, // 内缘收拢后的最小半径 / disc
-    coreLift: 0.34, // 起始角处内缘高出的量 / disc
-    coreDecay: 7, // 内缘收回盘心的衰减速度
-  },
-  thorns: {
-    count: 6, // 六片沿缘弯月薄瓣
-    starts: [40, 100, 165, 225, 280, 340], // 每片的起始角（与样本实测一致）
-    sweeps: [65, 65, 65, 60, 65, 65], // 每片扫过的角度
-    base: 0.932, // 瓣根半径 / disc
-    outerLift: 0.248, // 外缘最大抬升 / disc
-    outerBend: 0.6, // 外缘抬升曲线指数
-    innerLift: 0.205, // 内缘最大抬升 / disc
-    innerBend: 2.4, // 内缘抬升曲线指数（后段才追上来，两端合拢成尖）
+  maxReach: 1.853, // 翼尖最远半径 / disc（参考图实测：TS 盘半径 32.05、翼尖 59.38）
+  wing: {
+    count: 2,
+    offsets: [0, 180],
+    startAngle: 78,
+    outer: { cx: -0.4446, cy: -1.2723, r: 2.4038 },
+    inner: { cx: -1.7023, cy: -1.0855, r: 1.8786 },
   },
 }
 
-/**
- * 两片大火焰叶之一：起始角 a0 起顺时针扫 blade.sweep 度。
- * 外缘 R(u) = disc·min(base + lift·u^bend, maxReach/disc)，u 为归一化扫角；
- * 内缘 r(u) = disc·(core + coreLift·e^(−coreDecay·u))，几乎贴着盘心出发再收回。
- * 可见部分只是外缘探出 disc 的那一大弯，以及叶尖处沿径向切回盘内的那条边。
- */
-function bladePath(a0, level) {
-  const { disc } = level
-  const b = STORM_SHAPE.blade
-  const cap = STORM_SHAPE.maxReach / disc
-  const steps = 32
-  const outer = []
-  const inner = []
-  for (let i = 0; i <= steps; i++) {
-    const u = i / steps
-    const ang = a0 + b.sweep * u
-    const rOut = disc * Math.min(b.base + b.lift * Math.pow(u, b.bend), cap)
-    const rIn = disc * (b.core + b.coreLift * Math.exp(-b.coreDecay * u))
-    outer.push(polar(rOut, ang))
-    inner.push(polar(rIn, ang))
-  }
-  return closedPath(outer, inner)
+/** 两个圆 (c1, r1) / (c2, r2) 的两个交点 */
+function circlePoints(c1, r1, c2, r2) {
+  const dx = c2[0] - c1[0]
+  const dy = c2[1] - c1[1]
+  const d = Math.hypot(dx, dy)
+  const along = (r1 * r1 - r2 * r2 + d * d) / (2 * d)
+  const h = Math.sqrt(Math.max(0, r1 * r1 - along * along))
+  const mx = c1[0] + (along * dx) / d
+  const my = c1[1] + (along * dy) / d
+  return [
+    [mx + (h * -dy) / d, my + (h * dx) / d],
+    [mx - (h * -dy) / d, my - (h * dx) / d],
+  ]
+}
+
+/** 绕圆心 (50, 50) 旋转（角度顺时针为正） */
+function rotatePoint(p, deg) {
+  if (!deg) return p
+  const c = Math.cos(rad(deg))
+  const s = Math.sin(rad(deg))
+  const dx = p[0] - 50
+  const dy = p[1] - 50
+  return [50 + dx * c - dy * s, 50 + dx * s + dy * c]
 }
 
 /**
- * 沿缘弯月薄瓣之一：起始角 a0 起顺时针扫 sweep 度。
- * 外缘 R(v) = disc·(base + outerLift·v^outerBend)，内缘 r(v) = disc·(base + innerLift·v^innerBend)。
- * 两者在 v=0 处同点（瓣根贴在盘缘内一点点），到 v=1 处几乎合拢成尖，最大厚度约 0.11·disc。
+ * 一片月牙翼的闭合路径：外缘圆 A 弧（sweep=1 顺时针去翼尖）→ 内缘圆 B 弧（sweep=0 逆时针
+ * 回盘缘）→ 直弦回起点。offset 是整片翼绕圆心转过的角度（第二片 180°）。
  */
-function thornPath(a0, sweep, level) {
-  const { disc } = level
-  const t = STORM_SHAPE.thorns
-  const steps = 22
-  const outer = []
-  const inner = []
-  for (let i = 0; i <= steps; i++) {
-    const v = i / steps
-    const ang = a0 + sweep * v
-    const rOut = disc * (t.base + t.outerLift * Math.pow(v, t.outerBend))
-    const rIn = disc * (t.base + t.innerLift * Math.pow(v, t.innerBend))
-    outer.push(polar(rOut, ang))
-    inner.push(polar(rIn, ang))
-  }
-  return closedPath(outer, inner)
+function wingPath(offset, level) {
+  const D = level.disc
+  const w = STORM_SHAPE.wing
+  const center = [50, 50]
+  const cA = [50 + w.outer.cx * D, 50 + w.outer.cy * D]
+  const cB = [50 + w.inner.cx * D, 50 + w.inner.cy * D]
+  const rA = w.outer.r * D
+  const rB = w.inner.r * D
+
+  // 翼尖 = 圆 A 与圆 B 靠下的交点
+  const tips = circlePoints(cA, rA, cB, rB)
+  const tip = tips[0][1] > tips[1][1] ? tips[0] : tips[1]
+  // 内缘回到盘缘处 = 圆 B 与圆盘靠下的交点
+  const roots = circlePoints(cB, rB, center, D)
+  const root = roots[0][1] > roots[1][1] ? roots[0] : roots[1]
+  // 外缘弧起点 = 圆 A 与 startAngle 射线的交点（取正根）
+  const th = rad(w.startAngle)
+  const ux = Math.cos(th)
+  const uy = Math.sin(th)
+  const dx = cA[0] - 50
+  const dy = cA[1] - 50
+  const uc = ux * dx + uy * dy
+  const rs = uc + Math.sqrt(uc * uc - (dx * dx + dy * dy - rA * rA))
+  const start = [50 + rs * ux, 50 + rs * uy]
+
+  const sa = rotatePoint(start, offset)
+  const tp = rotatePoint(tip, offset)
+  const rb = rotatePoint(root, offset)
+  return (
+    `M${pointStr(sa)} A${num(rA)} ${num(rA)} 0 0 1 ${pointStr(tp)} ` +
+    `A${num(rB)} ${num(rB)} 0 0 0 ${pointStr(rb)} Z`
+  )
 }
 
 /** 圆弧路径（用于描边弧线） */
@@ -182,25 +191,37 @@ export function stormMarkup(key) {
   const level = ICON_LEVELS[key]
   const p = prefixOf(key)
   const s = STORM_SHAPE
-  const glowR = round2(Math.min(level.disc * 1.6, s.maxReach - 1))
   const out = []
   out.push(
-    `<defs><radialGradient id="${p}-glow" gradientUnits="userSpaceOnUse" cx="50" cy="50" r="${num(glowR)}">` +
+    `<defs><radialGradient id="${p}-glow" gradientUnits="userSpaceOnUse" cx="50" cy="50" r="48">` +
       `<stop offset="0" stop-color="${level.color}" stop-opacity="0.9"/>` +
       `<stop offset="0.45" stop-color="${level.color}" stop-opacity="0.5"/>` +
       `<stop offset="1" stop-color="${level.color}" stop-opacity="0"/></radialGradient></defs>`,
   )
-  out.push(`<circle cx="50" cy="50" r="${num(glowR)}" fill="url(#${p}-glow)"/>`)
-  // 六片沿缘弯月薄瓣
-  for (let i = 0; i < s.thorns.count; i++) {
-    out.push(`<path d="${thornPath(s.thorns.starts[i], s.thorns.sweeps[i], level)}" fill="${level.color}"/>`)
+  out.push(`<circle cx="50" cy="50" r="48" fill="url(#${p}-glow)"/>`)
+  // 两片相差 180° 的月牙翼
+  for (const offset of s.wing.offsets) {
+    out.push(`<path d="${wingPath(offset, level)}" fill="${level.color}"/>`)
   }
-  // 两片相差 180° 的大火焰叶
-  for (let i = 0; i < s.blade.count; i++) {
-    out.push(`<path d="${bladePath(s.blade.offset + (360 / s.blade.count) * i, level)}" fill="${level.color}"/>`)
-  }
-  // 圆盘盖住花瓣的根部，只留盘缘外的部分
+  // 圆盘盖住旋臂的根部，只留盘缘外的部分
   out.push(`<circle cx="50" cy="50" r="${num(level.disc)}" fill="${level.color}"/>`)
+
+  // 圆盘上的两道白色高光弧（与旋臂同向，一端渐隐）
+  const hr = level.disc - 4.2
+  const arcs = [
+    [200, 320],
+    [20, 140],
+  ]
+  const defs = []
+  arcs.forEach(([a0, a1], i) => {
+    const id = `${p}-hl${i}`
+    defs.push(fadeGradient(id, '#ffffff', polar(hr, a0), polar(hr, a1), 0.95))
+    out.push(
+      `<path d="${arcPath(hr, a0, a1)}" fill="none" stroke="url(#${id})" stroke-width="${num(level.disc * 0.1)}" stroke-linecap="round"/>`,
+    )
+  })
+  out.push(`<defs>${defs.join('')}</defs>`)
+
   // 白色风眼
   out.push(`<circle cx="50" cy="50" r="${num(level.eye)}" fill="#fffcff"/>`)
   return out.join('')
@@ -257,7 +278,7 @@ export function stormIconLayerSvg(key, layer) {
   const inner = fn(key)
   if (inner === null) return null
   return (
-    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${ICON_VIEW} ${ICON_VIEW}" width="${ICON_VIEW}" height="${ICON_VIEW}">` +
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${ICON_MIN} ${ICON_MIN} ${ICON_VIEW} ${ICON_VIEW}" width="${ICON_VIEW}" height="${ICON_VIEW}">` +
     inner +
     `</svg>`
   )
@@ -269,7 +290,7 @@ export function stormIconSvg(key, { size = ICON_VIEW } = {}) {
   const rings = ringsMarkup(key)
   const inner = stormMarkup(key) + (rings || '') + glyphMarkup(key)
   return (
-    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${ICON_VIEW} ${ICON_VIEW}" width="${size}" height="${size}">` +
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${ICON_MIN} ${ICON_MIN} ${ICON_VIEW} ${ICON_VIEW}" width="${size}" height="${size}">` +
     inner +
     `</svg>`
   )
