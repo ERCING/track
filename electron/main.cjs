@@ -68,7 +68,7 @@ function createWindow() {
     minWidth: 1000,
     minHeight: 640,
     backgroundColor: '#eef1f5',
-    title: '台风路径报点工具',
+    title: '气旋工作室 Cyclone Studio',
     webPreferences: {
       contextIsolation: true,
       nodeIntegration: false,

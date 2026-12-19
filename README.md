@@ -1,4 +1,4 @@
-# 台风路径报点工具
+# 气旋工作室 Cyclone Studio
 
 维基百科台风路径图风格的**离线**报点绘制工具：在等距圆柱投影的地图上点选报点，画出带强度配色的热带气旋路径，并导出 PNG / CSV / ATCF b-deck。纯前端实现，不依赖任何在线地图服务；同时可打包成 Windows 桌面应用。
 
@@ -32,7 +32,7 @@ npm run app:build  # 单文件便携版 release/*-portable.exe
 npm run app:setup  # 安装程序   release/*-setup.exe
 ```
 
-首次打包会下载 Electron 与 NSIS 工具链。若解压后重命名目录被安全软件或沙箱拦截（报 `EPERM ... rename`），可先用 `npm run app:dir` 产出绿色文件夹；应用数据保存在 `%APPDATA%\TyphoonTrackPlotter`（浏览器版为 localStorage），删除程序目录不会丢失存档。
+首次打包会下载 Electron 与 NSIS 工具链。若解压后重命名目录被安全软件或沙箱拦截（报 `EPERM ... rename`），可先用 `npm run app:dir` 产出绿色文件夹；应用数据保存在 `%APPDATA%\CycloneStudio`（浏览器版为 localStorage），删除程序目录不会丢失存档。
 
 ## 交互
 

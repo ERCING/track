@@ -6,6 +6,7 @@ import TrackList from './components/TrackList.jsx'
 import ShapeSwatch from './components/ShapeSwatch.jsx'
 import SavePanel from './components/SavePanel.jsx'
 import BdeckPanel from './components/BdeckPanel.jsx'
+import GridEditor from './components/GridEditor.jsx'
 import { useHistory } from './hooks/useHistory.js'
 import { formatAce, totalAce } from './lib/ace.js'
 import { createBackground, loadBasemap } from './lib/basemap.js'
@@ -113,6 +114,8 @@ export default function App() {
   const [savePanelOpen, setSavePanelOpen] = useState(false)
   // 正在用 b-deck 文本编辑的路径 id
   const [bdeckEditId, setBdeckEditId] = useState(null)
+  // 正在用表格批量编辑的路径 id
+  const [gridEditId, setGridEditId] = useState(null)
   const [excludedIds, setExcludedIds] = useState(() => new Set())
   const [display, setDisplay] = useState({
     showGrid: true,
@@ -672,6 +675,22 @@ export default function App() {
     [bdeckEditId, storms],
   )
 
+  const gridStorm = useMemo(
+    () => (gridEditId ? storms.find((storm) => storm.id === gridEditId) || null : null),
+    [gridEditId, storms],
+  )
+
+  /** 把批量编辑的报点整体写回路径：一次 commit，整段可撤销 */
+  const applyGridEdit = useCallback(
+    (points) => {
+      if (!gridEditId) return
+      patchStorm(gridEditId, (storm) => ({ ...storm, points }))
+      setGridEditId(null)
+      setNotice({ text: `已应用批量编辑（${points.length} 个报点）` })
+    },
+    [gridEditId, patchStorm],
+  )
+
   /** 把 b-deck 文本解析出的结果写回路径（保留原有 id） */
   const applyBdeckEdit = useCallback(
     (parsed) => {
@@ -814,7 +833,7 @@ export default function App() {
     <div className="app">
       <header className="app-head">
         <div className="brand">
-          <span className="brand-title">台风路径报点工具</span>
+          <span className="brand-title">气旋工作室</span>
           <span className="brand-sub">维基风格 · 离线底图 · 可绘多条路径</span>
         </div>
 
@@ -935,6 +954,15 @@ export default function App() {
                   title="用 b-deck 文本编辑当前路径"
                 >
                   编辑 b-deck
+                </button>
+                <button
+                  type="button"
+                  className="link-btn"
+                  onClick={() => setGridEditId(activeId)}
+                  disabled={!activeStorm || !activeStorm.points.length}
+                  title="以表格方式批量修改报点字段"
+                >
+                  批量编辑
                 </button>
                 <button type="button" className="link-btn" onClick={addTrack}>
                   + 新建路径
@@ -1238,6 +1266,14 @@ export default function App() {
           storm={bdeckStorm}
           onApply={applyBdeckEdit}
           onClose={() => setBdeckEditId(null)}
+        />
+      )}
+
+      {gridStorm && (
+        <GridEditor
+          storm={gridStorm}
+          onApply={applyGridEdit}
+          onClose={() => setGridEditId(null)}
         />
       )}
     </div>

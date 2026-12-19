@@ -1,6 +1,6 @@
 {
-  "appId": "app.typhoontrackplotter",
-  "productName": "TyphoonTrackPlotter",
+  "appId": "app.cyclonestudio",
+  "productName": "CycloneStudio",
   "directories": {
     "output": "release"
   },
@@ -19,14 +19,14 @@
     ]
   },
   "portable": {
-    "artifactName": "TyphoonTrackPlotter-${version}-portable.exe"
+    "artifactName": "CycloneStudio-${version}-portable.exe"
   },
   "nsis": {
-    "artifactName": "TyphoonTrackPlotter-${version}-setup.exe",
+    "artifactName": "CycloneStudio-${version}-setup.exe",
     "oneClick": false,
     "allowToChangeInstallationDirectory": true,
     "createDesktopShortcut": true,
     "createStartMenuShortcut": true,
-    "shortcutName": "台风路径报点工具"
+    "shortcutName": "气旋工作室"
   }
 }
