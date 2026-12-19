@@ -93,7 +93,7 @@ function draftFromPoint(point) {
 export default function App() {
   const stormHistory = useHistory([])
   const storms = stormHistory.state
-  const { commit: commitStorms, set: setStorms, mark: markStorms, undo, redo } = stormHistory
+  const { commit: commitStorms, set: setStorms, mark: markStorms, undo, redo, endMerge } = stormHistory
 
   const [activeStormId, setActiveStormId] = useState(null)
   const [view, setView] = useState(defaultView)
@@ -229,7 +229,13 @@ export default function App() {
     [findPoint, setStorms],
   )
 
-  const markPointHistory = useCallback(() => markStorms(), [markStorms])
+  /** 通知条上的「撤销」只对产生它的那次操作有效：开始新的编辑就收起旧的可撤销通知 */
+  const dismissUndoNotice = () => setNotice((current) => (current && current.action ? null : current))
+
+  const markPointHistory = useCallback(() => {
+    markStorms()
+    dismissUndoNotice()
+  }, [markStorms])
 
   const nextTime = useCallback(() => {
     const points = activeStorm ? activeStorm.points : []
@@ -292,7 +298,10 @@ export default function App() {
     [setStorms],
   )
 
-  const handleDragStart = useCallback(() => markStorms(), [markStorms])
+  const handleDragStart = useCallback(() => {
+    markStorms()
+    dismissUndoNotice()
+  }, [markStorms])
 
   const submitNewPoint = useCallback(
     (values) => {
@@ -329,17 +338,18 @@ export default function App() {
 
   const deletePoint = useCallback(
     (pointId) => {
-      commitStorms((prev) =>
-        prev.map((storm) => ({
-          ...storm,
-          points: storm.points.filter((item) => item.id !== pointId),
-        })),
-      )
+      if (!storms.some((storm) => storm.points.some((item) => item.id === pointId))) return
+      const after = storms.map((storm) => ({
+        ...storm,
+        points: storm.points.filter((item) => item.id !== pointId),
+      }))
+      commitStorms(after)
       setSelectedId((current) => (current === pointId ? null : current))
       setEditing((current) => (current && current.id === pointId ? null : current))
-      setNotice({ text: '已删除 1 个报点', action: { label: '撤销', run: undo } })
+      // 只有当前数据仍是这次删除的结果时才撤销，避免误撤之后发生的操作
+      setNotice({ text: '已删除 1 个报点', action: { label: '撤销', run: () => undo(after) } })
     },
-    [commitStorms, undo],
+    [commitStorms, storms, undo],
   )
 
   const clearActiveTrack = useCallback(() => {
@@ -348,12 +358,13 @@ export default function App() {
     if (!count) return
     const name = activeStorm?.name || '未命名路径'
     if (!window.confirm(`确定清空「${name}」的 ${count} 个报点吗？清空后仍可用「撤销」恢复。`)) return
-    patchStorm(activeId, (storm) => ({ ...storm, points: [] }))
+    const after = storms.map((storm) => (storm.id === activeId ? { ...storm, points: [] } : storm))
+    commitStorms(after)
     setSelectedId(null)
     setEditing(null)
     setPending(null)
-    setNotice({ text: `已清空「${name}」的 ${count} 个报点`, action: { label: '撤销', run: undo } })
-  }, [activeId, activeStorm, patchStorm, undo])
+    setNotice({ text: `已清空「${name}」的 ${count} 个报点`, action: { label: '撤销', run: () => undo(after) } })
+  }, [activeId, activeStorm, commitStorms, storms, undo])
 
   const sortByTime = useCallback(() => {
     if (!activeId) return
@@ -388,7 +399,7 @@ export default function App() {
       setSelectedId(null)
       setEditing(null)
       setPending(null)
-      setNotice({ text: `已删除路径「${name}」`, action: { label: '撤销', run: undo } })
+      setNotice({ text: `已删除路径「${name}」`, action: { label: '撤销', run: () => undo(remaining) } })
     },
     [activeId, commitStorms, storms, undo],
   )
@@ -396,9 +407,14 @@ export default function App() {
   const renameActive = useCallback(
     (changes) => {
       if (!activeId) return
-      setStorms((prev) => prev.map((storm) => (storm.id === activeId ? { ...storm, ...changes } : storm)))
+      // 同一字段的连续输入合并为一步撤销；失焦时 endMerge 结束本次输入会话
+      const mergeKey = `rename:${activeId}:${Object.keys(changes).sort().join(',')}`
+      commitStorms(
+        (prev) => prev.map((storm) => (storm.id === activeId ? { ...storm, ...changes } : storm)),
+        mergeKey,
+      )
     },
-    [activeId, setStorms],
+    [activeId, commitStorms],
   )
 
   const newProject = useCallback(() => {
@@ -409,15 +425,16 @@ export default function App() {
       )
       if (!ok) return
     }
-    commitStorms([])
+    const after = []
+    commitStorms(after)
     setActiveStormId(null)
     setSelectedId(null)
     setEditing(null)
     setPending(null)
     setExcludedIds(new Set())
     setView(defaultView())
-    setNotice({ text: '已新建空白工程' })
-  }, [commitStorms, storms])
+    setNotice({ text: '已新建空白工程', action: { label: '撤销', run: () => undo(after) } })
+  }, [commitStorms, storms, undo])
 
   const fitToTrack = useCallback(() => {
     const scope = activeStorm && activeStorm.points.length ? activeStorm : storms.find((s) => s.points.length)
@@ -721,20 +738,21 @@ export default function App() {
       try {
         const parsed = parseProject(await file.text())
         const added = reassignIds(parsed.storms)
-        commitStorms((prev) => [...prev, ...added])
+        const after = [...storms, ...added]
+        commitStorms(after)
         setActiveStormId(added[0]?.id || null)
         setSelectedId(null)
         setEditing(null)
         setPending(null)
         setNotice({
           text: `已导入 ${added.length} 条路径，追加在当前 ${storms.length} 条之后`,
-          action: { label: '撤销', run: undo },
+          action: { label: '撤销', run: () => undo(after) },
         })
       } catch (error) {
         setNotice({ text: `导入失败：${error?.message || error}` })
       }
     },
-    [commitStorms, storms.length, undo],
+    [commitStorms, storms, undo],
   )
 
   const importBdeck = useCallback(
@@ -744,7 +762,8 @@ export default function App() {
         const result = parseBdeck(await file.text())
         if (!result.storms.length) throw new Error('没有解析到任何报点，请确认是 ATCF b-deck（BEST track）文件')
         const added = reassignIds(result.storms)
-        commitStorms((prev) => [...prev, ...added])
+        const after = [...storms, ...added]
+        commitStorms(after)
         setActiveStormId(added[0].id)
         setSelectedId(null)
         setEditing(null)
@@ -756,12 +775,12 @@ export default function App() {
         if (result.nonBest) notes.push(`忽略非 BEST 行 ${result.nonBest} 行`)
         if (result.skipped) notes.push(`跳过无法识别的 ${result.skipped} 行`)
         if (result.unknownStatus.length) notes.push(`未知状态码 ${result.unknownStatus.join('、')}`)
-        setNotice({ text: notes.join('；'), action: { label: '撤销', run: undo } })
+        setNotice({ text: notes.join('；'), action: { label: '撤销', run: () => undo(after) } })
       } catch (error) {
         setNotice({ text: `导入失败：${error?.message || error}` })
       }
     },
-    [commitStorms, storms.length, undo],
+    [commitStorms, storms, undo],
   )
 
   const exportBdeck = useCallback(() => {
@@ -848,6 +867,7 @@ export default function App() {
               disabled={!activeStorm}
               value={activeStorm ? activeStorm.name : ''}
               onChange={(event) => renameActive({ name: event.target.value })}
+              onBlur={endMerge}
             />
           </label>
           <label className="head-field head-field-narrow">
@@ -859,12 +879,13 @@ export default function App() {
               disabled={!activeStorm}
               value={activeStorm ? activeStorm.season : ''}
               onChange={(event) => renameActive({ season: event.target.value })}
+              onBlur={endMerge}
             />
           </label>
         </div>
 
         <div className="head-actions">
-          <button type="button" className="btn" onClick={undo} disabled={!stormHistory.canUndo} title="撤销（Ctrl+Z）">
+          <button type="button" className="btn" onClick={() => undo()} disabled={!stormHistory.canUndo} title="撤销（Ctrl+Z）">
             撤销
           </button>
           <button type="button" className="btn" onClick={redo} disabled={!stormHistory.canRedo} title="重做（Ctrl+Shift+Z）">
