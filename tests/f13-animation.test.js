@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 
 import {
   F13_DEFAULTS,
+  F13_TEMPO_OPTIONS,
   aceAtTime,
   aceLedger,
   activeStorms,
@@ -13,6 +14,7 @@ import {
   fitBounds,
   flattenLon,
   frameBounds,
+  groupStormsBySeason,
   mainDurationSeconds,
   normalizeDelta,
   peakSummary,
@@ -20,13 +22,16 @@ import {
   preparedStorm,
   sampleStorm,
   seasonFrame,
+  seasonKeyOf,
   seasonTimeAt,
   seasonWindow,
   stormBounds,
   stormStatusLabel,
   totalAceAt,
   unionBounds,
+  viewFromFrame,
 } from '../src/lib/f13-animation.js'
+import { hexAlpha, viewportFromFrame } from '../src/lib/f13-scene.js'
 
 /** 造一条 6 小时正报的路径 */
 function makeStorm(id, name, points, season = '2026') {
@@ -156,13 +161,18 @@ test('frameBounds 把洋区框转成包围盒', () => {
   assert.equal(basinFrame('nope'), null)
 })
 
-test('seasonWindow 覆盖首尾路径所在的整年', () => {
+test('seasonWindow 只覆盖实际有报点的时间段，不再空转整年', () => {
   const season = seasonWindow(STORMS)
   assert.equal(season.startYear, 2024)
   assert.equal(season.endYear, 2026)
-  assert.equal(season.startMs, Date.UTC(2024, 0, 1))
-  assert.equal(season.endMs, Date.UTC(2027, 0, 1))
-  assert.equal(season.days, 1096)
+  assert.equal(season.startMs, Date.parse('2024-10-04T18:00:00Z'))
+  assert.equal(season.endMs, Date.parse('2026-09-13T18:00:00Z'))
+  assert.ok(Math.abs(season.days - (season.endMs - season.startMs) / 86400000) < 1e-9)
+  // 单条路径：窗口就是它自己的生命期，片长可预测
+  const only = seasonWindow([B1IA])
+  assert.equal(only.startMs, Date.parse('2026-09-12T06:00:00Z'))
+  assert.equal(only.endMs, Date.parse('2026-09-13T18:00:00Z'))
+  assert.equal(only.days, 1.5)
 })
 
 test('calendarInfo 给出月份、日期与当日进度', () => {
@@ -257,8 +267,9 @@ test('buildSeasonTimeline 拼出片头 + 主轴 + 片尾', () => {
   const season = buildSeasonTimeline(STORMS, { daySeconds: 4.8, fps: 30 })
   assert.ok(season)
   assert.equal(season.duration, 1 + season.mainDuration + 3)
-  assert.ok(Math.abs(season.mainDuration - 1096 * 4.8) <= 1 / 30)
-  assert.equal(buildSeasonTimeline([], {}) , null)
+  const spanDays = (Date.parse('2026-09-13T18:00:00Z') - Date.parse('2024-10-04T18:00:00Z')) / 86400000
+  assert.ok(Math.abs(season.mainDuration - spanDays * 4.8) <= 1 / 30)
+  assert.equal(buildSeasonTimeline([], {}), null)
 })
 
 test('seasonTimeAt / elapsedAtSeasonTime 互为逆运算', () => {
@@ -282,13 +293,17 @@ test('seasonFrame 在风暴活跃期给出主气旋与 ACE', () => {
   assert.equal(frame.tail01, 0)
 })
 
-test('seasonFrame 片尾展开摘要，主气旋为空', () => {
+test('seasonFrame 片尾展开摘要；末帧图标仍可停留在 hold 内，但轨迹完整保留', () => {
   const season = buildSeasonTimeline(STORMS, { daySeconds: 4.8, fps: 30 })
   const frame = seasonFrame(STORMS, season, season.duration)
   assert.equal(frame.tail01, 1)
   assert.equal(frame.ledger01, 1)
-  assert.equal(frame.samples.length, 0)
   assert.equal(frame.ended, true)
+  assert.equal(frame.tracks.length, 2)
+  // B1Ia 刚结束，在 36h 的 hold 内仍显示为最近一场；MILTON 已过去近两年，不再带图标
+  assert.deepEqual(frame.samples.map((sample) => sample.name), ['B1Ia'])
+  const expired = seasonFrame(STORMS, season, season.duration, { holdHours: 0 })
+  assert.equal(expired.samples.length, 0)
 })
 
 test('stormStatusLabel 与 peakSummary 组织英文文案', () => {
@@ -308,4 +323,116 @@ test('F13_DEFAULTS 的默认参数完整', () => {
   assert.equal(F13_DEFAULTS.fps, 30)
   assert.ok(F13_DEFAULTS.leadHold > 0)
   assert.ok(F13_DEFAULTS.iconRadius > 0 && F13_DEFAULTS.iconRadius < 0.3)
+})
+
+test('节奏默认值与参考成片同量级：一场十天左右的气旋约 24 秒', () => {
+  assert.equal(F13_DEFAULTS.daySeconds, 2.4)
+  assert.deepEqual(F13_TEMPO_OPTIONS.map((item) => item.daySeconds), [4.8, 2.4, 1.2])
+  assert.ok(Math.abs(mainDurationSeconds(10, F13_DEFAULTS.daySeconds, 30) - 24) <= 1 / 30)
+})
+
+test('风季分组：只收有效路径，默认最新季，缺 season 时用首报点 UTC 年份', () => {
+  const empty = makeStorm('empty', 'UNNAMED', [], '2026')
+  const legacy = {
+    id: 'legacy',
+    name: 'OLD',
+    season: '',
+    points: [{ time: '2025-07-01T00:00', lat: 15, lon: 135, wind: 40, intensity: 'TS', type: 'TC' }],
+  }
+  const groups = groupStormsBySeason([MILTON, empty, legacy, B1IA])
+  assert.deepEqual(groups.map((group) => group.key), ['2026', '2025', '2024'])
+  assert.deepEqual(groups[0].storms.map((storm) => storm.id), ['s_b1ia'])
+  assert.deepEqual(groups[1].storms.map((storm) => storm.id), ['legacy'])
+  assert.deepEqual(groups[2].storms.map((storm) => storm.id), ['s_milton'])
+  assert.equal(groups.reduce((count, group) => count + group.storms.length, 0), 3)
+  assert.equal(seasonKeyOf(legacy), '2025')
+  assert.equal(seasonKeyOf({ ...B1IA, season: 2026 }), '2026')
+  assert.equal(seasonKeyOf({ id: 'x', name: '', points: [] }), '')
+  assert.deepEqual(groupStormsBySeason([]), [])
+})
+
+test('取景跨度是度数，viewFromFrame 给出正确的像素/度且完整覆盖洋区', () => {
+  const frame = fitBounds(null, frameBounds(basinFrame('NA')), 16 / 9, { pad: 1.06, minSpan: 24 })
+  assert.ok(Math.abs(frame.spanLon / frame.spanLat - 16 / 9) < 1e-9)
+  const vp = viewFromFrame(frame, 960, 540)
+  // 北大西洋约 110° 宽 → 铺满 960px 时约 8.2px/°；旧实现误乘弧度后只剩约 0.14px/°，画面缩成非洲一角
+  assert.ok(vp.scale > 8 && vp.scale < 9, `每度像素 ${vp.scale}`)
+  assert.ok(Math.abs(vp.scale - 960 / frame.spanLon) < 1e-9)
+  assert.ok(Math.abs(vp.scale - 540 / frame.spanLat) < 1e-9)
+  const rendered = viewportFromFrame(frame, 960, 540)
+  assert.ok(Math.abs(rendered.scale - vp.scale) < 1e-9)
+  assert.ok(rendered.toX(-100) > 0 && rendered.toX(10) < 960)
+  assert.ok(rendered.toY(55) > 0 && rendered.toY(0) < 540)
+})
+
+test('16:9 全球取景纬度跨度超过 180° 时仍以赤道为中心且覆盖两极', () => {
+  const frame = fitBounds(null, frameBounds(basinFrame('ALL')), 16 / 9, { pad: 1.06, minSpan: 24 })
+  assert.equal(frame.spanLon, 360)
+  assert.equal(frame.spanLat, 202.5)
+  assert.equal(frame.centerLat, 0)
+  assert.equal(frame.centerLon, 0)
+  assert.ok(frame.lonMin <= -180 && frame.lonMax >= 180)
+  assert.ok(frame.centerLat - frame.spanLat / 2 <= -90 && frame.centerLat + frame.spanLat / 2 >= 90)
+})
+
+test('activeStorms 不再过滤低压、扰动与温带残余', () => {
+  const invest = makeStorm('invest', 'INVEST', hourlyPoints('2026-09-12T00:00:00Z', [
+    { lat: 15, lon: 130, wind: 25, intensity: 'TD', type: 'DB' },
+    { lat: 15.5, lon: 129, wind: 30, intensity: 'TD', type: 'DB' },
+  ]))
+  const extratropical = makeStorm('ex', 'OLDEX', hourlyPoints('2026-09-12T00:00:00Z', [
+    { lat: 40, lon: 160, wind: 45, intensity: 'TS', type: 'EX' },
+    { lat: 42, lon: 164, wind: 40, intensity: 'TS', type: 'EX' },
+  ]))
+  const ms = Date.parse('2026-09-12T03:00:00Z')
+  assert.deepEqual(new Set(activeStorms([invest, extratropical], ms).map((storm) => storm.id)), new Set(['invest', 'ex']))
+  assert.equal(sampleStorm(invest, ms).iconKey, 'L')
+  assert.equal(sampleStorm(extratropical, ms).iconKey, 'EX')
+})
+
+test('sampleStorm 在扰动→热带→温带之间切换图标，首帧即可见', () => {
+  const evolving = makeStorm('evolving', 'TEST', [
+    { time: '2026-09-12T00:00', lat: 15, lon: 160, wind: 30, intensity: 'TD', type: 'LO' },
+    { time: '2026-09-12T06:00', lat: 16, lon: 158, wind: 40, intensity: 'TS', type: 'TC' },
+    { time: '2026-09-12T12:00', lat: 18, lon: 154, wind: 140, intensity: 'C5', type: 'TC' },
+    { time: '2026-09-12T18:00', lat: 24, lon: 148, wind: 55, intensity: 'TS', type: 'EX' },
+  ])
+  const at = (time) => sampleStorm(evolving, Date.parse(`2026-09-12T${time}:00Z`))
+  const between = at('03:00')
+  assert.equal(between.glide.from, 'R')
+  assert.equal(between.glide.to, 'TS')
+  assert.ok(Math.abs(between.glide.toNext - 0.5) < 1e-9)
+  assert.equal(between.iconKey, 'TS')
+  assert.equal(between.fade, 1)
+  const tropical = at('06:00')
+  assert.equal(tropical.head.type, 'TC')
+  assert.equal(tropical.iconKey, 'TS')
+  assert.equal(tropical.intensity, 'TS')
+  const leaving = at('15:36')
+  assert.equal(leaving.glide.from, 'C5')
+  assert.equal(leaving.glide.to, 'EX')
+  assert.ok(leaving.glide.toNext > 0.8 && leaving.glide.toNext < 1)
+  assert.equal(leaving.iconKey, 'EX')
+  assert.equal(at('12:00').iconKey, 'C5')
+  assert.equal(at('18:00').iconKey, 'EX')
+})
+
+test('整季保留已结束路径，但图标只留给活跃或 hold 内的最近风暴', () => {
+  const season = buildSeasonTimeline(STORMS, { daySeconds: 2.4, fps: 30 })
+  const ms = Date.parse('2026-09-12T12:00:00Z')
+  const frame = seasonFrame(STORMS, season, elapsedAtSeasonTime(season, ms))
+  assert.deepEqual(frame.samples.map((sample) => sample.name), ['B1Ia'])
+  assert.deepEqual(frame.tracks.map((sample) => sample.name).sort(), ['B1Ia', 'MILTON'])
+  assert.equal(frame.tracks.find((sample) => sample.name === 'MILTON').points.length, MILTON.points.length)
+  const first = seasonFrame(STORMS, season, 0)
+  assert.equal(first.lead01, 1)
+  assert.ok(first.samples.length >= 1)
+  assert.ok(first.samples.every((sample) => sample.fade === 1))
+})
+
+test('hexAlpha 保留数值为 0 的颜色通道，不再把纯红/品红洗成白色或粉色', () => {
+  assert.equal(hexAlpha('#ff0000', 0.96), 'rgba(255, 0, 0, 0.96)')
+  assert.equal(hexAlpha('#ff0099', 0.5), 'rgba(255, 0, 153, 0.5)')
+  assert.equal(hexAlpha('#00ff16', 2), 'rgba(0, 255, 22, 1)')
+  assert.equal(hexAlpha('#008dff', -1), 'rgba(0, 141, 255, 0)')
 })

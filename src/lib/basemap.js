@@ -141,6 +141,41 @@ export async function loadBasemap(baseUrl) {
   }
 }
 
+let placesPromise = null
+
+/**
+ * 城市名图层：Natural Earth 1:50m populated places（公有领域），只取 F13 成片标注需要的字段。
+ * 按 scalerank（0 最重要）与人口排序，绘制层可据此做分级与避让。
+ */
+export function loadPlaces(baseUrl) {
+  if (!placesPromise) {
+    placesPromise = loadJson(`${geoPrefix(baseUrl)}ne_50m_populated_places_simple.geojson`)
+      .then((data) => {
+        const out = []
+        for (const feature of data?.features || []) {
+          const p = feature?.properties || {}
+          const [lon, lat] = feature?.geometry?.coordinates || []
+          const name = String(p.nameascii || p.name || '').trim()
+          if (!name || !Number.isFinite(lon) || !Number.isFinite(lat)) continue
+          out.push({
+            name,
+            lon,
+            lat,
+            rank: Number.isFinite(Number(p.scalerank)) ? Number(p.scalerank) : 10,
+            pop: Number.isFinite(Number(p.pop_max)) ? Number(p.pop_max) : 0,
+          })
+        }
+        out.sort((a, b) => a.rank - b.rank || b.pop - a.pop)
+        return out
+      })
+      .catch((error) => {
+        placesPromise = null
+        throw error
+      })
+  }
+  return placesPromise
+}
+
 /**
  * 维基台风路径图经典背景：NASA Blue Marble 2002（等距圆柱投影，经度 -180~180、纬度 90~-90）。
  *

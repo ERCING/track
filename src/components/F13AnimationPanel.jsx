@@ -10,11 +10,22 @@ import {
   elapsedAtSeasonTime,
   fitBounds,
   frameBounds,
+  groupStormsBySeason,
   seasonFrame,
   seasonFinished,
   seasonTimeAt,
+  stormBounds,
+  unionBounds,
 } from '../lib/f13-animation.js'
-import { aceScaleFor, ensureIcons, renderF13Frame, seasonTail } from '../lib/f13-scene.js'
+import { loadPlaces } from '../lib/basemap.js'
+import {
+  aceScaleFor,
+  drawF13Base,
+  ensureIcons,
+  renderF13Frame,
+  seasonTail,
+  viewportFromFrame,
+} from '../lib/f13-scene.js'
 import { downloadBlob, safeFileName, timestampSlug } from '../lib/project.js'
 
 /** 预览画布短边（逻辑像素）；实际像素按屏幕像素比放大 */
@@ -23,7 +34,8 @@ const ASPECT = 16 / 9
 const PREVIEW_WIDTH = Math.round(PREVIEW_SHORT * ASPECT)
 const PREVIEW_HEIGHT = PREVIEW_SHORT
 
-const WEBM_MIMES = ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm']
+// VP8 优先：实测 1080p30 实时录制时 VP9 软件编码会在开头丢掉数秒帧，VP8 能稳定写满 30 fps
+const WEBM_MIMES = ['video/webm;codecs=vp8', 'video/webm;codecs=vp9', 'video/webm']
 
 function pickWebmMime() {
   if (typeof MediaRecorder === 'undefined') return null
@@ -48,11 +60,19 @@ function loadAllIcons() {
 }
 
 /**
- * F13 风格路径动画（Force Thirteen 成片视觉）：
- * 整季时间轴 + 自动取景 + 气旋图标沿路径移动 + 日期环 / ACE 进度条 / 片尾峰值横条。
- * 预览与导出走同一个 renderF13Frame，导出时按目标分辨率重画到离屏画布再录成 WebM。
+ * 气旋季成片（F13-inspired，自绘图标与中性 HUD）：
+ * 写实卫星底图 + 整季保留的分色轨迹 + 移动图标/名称 + 风速气压卡 + ACE/日期表盘。
+ * 预览与导出走同一个 renderF13Frame；导出把底图烘焙一次，再按真实帧间隔推给 MediaRecorder。
  */
-export default function F13AnimationPanel({ storms, basemap, onClose }) {
+export default function F13AnimationPanel({ storms, basemap, background = null, onClose }) {
+  const groups = useMemo(() => groupStormsBySeason(storms), [storms])
+  const [seasonKey, setSeasonKey] = useState(() => groups[0]?.key || '')
+  const activeGroup = useMemo(
+    () => groups.find((group) => group.key === seasonKey) || groups[0] || null,
+    [groups, seasonKey],
+  )
+  const seasonStorms = activeGroup ? activeGroup.storms : []
+
   const [daySeconds, setDaySeconds] = useState(F13_DEFAULTS.daySeconds)
   const [fps, setFps] = useState(F13_DEFAULTS.fps)
   const [sizeKey, setSizeKey] = useState(`${F13_DEFAULTS.width}x${F13_DEFAULTS.height}`)
@@ -64,8 +84,11 @@ export default function F13AnimationPanel({ storms, basemap, onClose }) {
   const [exporting, setExporting] = useState(null)
   const [note, setNote] = useState('')
   const [icons, setIcons] = useState({})
+  const [places, setPlaces] = useState([])
+  const [bgTick, setBgTick] = useState(0)
   const cancelRef = useRef(false)
   const canvasRef = useRef(null)
+  const baseRef = useRef({ key: '', canvas: null })
 
   const size = useMemo(
     () => F13_SIZE_OPTIONS.find((item) => `${item.width}x${item.height}` === sizeKey) || F13_SIZE_OPTIONS[1],
@@ -73,37 +96,61 @@ export default function F13AnimationPanel({ storms, basemap, onClose }) {
   )
 
   const season = useMemo(
-    () => buildSeasonTimeline(storms, { fps, daySeconds }),
-    [storms, fps, daySeconds],
+    () => buildSeasonTimeline(seasonStorms, { fps, daySeconds }),
+    [seasonStorms, fps, daySeconds],
   )
   const duration = season ? season.duration : 0
 
   const tail = useMemo(() => {
-    if (!storms || !storms.length) return null
-    const data = seasonTail(storms)
+    if (!seasonStorms.length) return null
+    const data = seasonTail(seasonStorms)
     return { ...data, maxAce: aceScaleFor(data) }
-  }, [storms])
+  }, [seasonStorms])
 
-  const frameOf = useCallback(
-    (t, width, height) => {
-      const frame = seasonFrame(storms, season, t)
-      const bounds = frameBounds(basinFrame(basin))
-      const viewFrame = fitBounds(frame.bounds || null, bounds, width / height)
-      return { frame, viewFrame }
+  // 镜头：选固定洋区时用完整盆地；AUTO 则框住本季全部已走路径，整季稳定不追着单个气旋跑
+  const seasonBounds = useMemo(
+    () => unionBounds(seasonStorms.map((storm) => stormBounds(storm)).filter(Boolean)),
+    [seasonStorms],
+  )
+  const viewFor = useCallback(
+    (width, height) => {
+      const fixed = frameBounds(basinFrame(basin))
+      if (fixed) return fitBounds(null, fixed, width / height, { pad: 1.06, minSpan: 24 })
+      return fitBounds(seasonBounds, null, width / height, { pad: 1.16, minSpan: 60 })
     },
-    [storms, season, basin],
+    [basin, seasonBounds],
   )
 
-  // 图标：挂载时开始加载，全部就绪后重画
+  const frameOf = useCallback(
+    (t, width, height) => ({
+      frame: seasonFrame(seasonStorms, season, t),
+      viewFrame: viewFor(width, height),
+    }),
+    [seasonStorms, season, viewFor],
+  )
+
+  // 图标、城市名与卫星图：任一异步资源到位后重画预览
   useEffect(() => {
     let alive = true
     loadAllIcons().then((map) => {
       if (alive) setIcons(map)
     })
+    loadPlaces()
+      .then((list) => {
+        if (alive) setPlaces(list)
+      })
+      .catch(() => {
+        /* 没有城市名图层时底图仍可渲染 */
+      })
     return () => {
       alive = false
     }
   }, [])
+
+  useEffect(() => {
+    if (!background || typeof background.subscribe !== 'function') return undefined
+    return background.subscribe(() => setBgTick((value) => value + 1))
+  }, [background])
 
   const seek = useCallback((value) => {
     const next = Math.max(0, value)
@@ -139,7 +186,7 @@ export default function F13AnimationPanel({ storms, basemap, onClose }) {
     return () => cancelAnimationFrame(raf)
   }, [playing, duration, season, seek])
 
-  // 预览：按屏幕像素比渲染，避免文字发虚
+  // 预览：按屏幕像素比渲染；卫星底图与城市名烘焙一次，之后每帧只重画轨迹、图标与 HUD
   useEffect(() => {
     const canvas = canvasRef.current
     if (!canvas || !season) return
@@ -153,18 +200,36 @@ export default function F13AnimationPanel({ storms, basemap, onClose }) {
     const ctx = canvas.getContext('2d')
     const t = Math.min(duration, Math.max(0, elapsed))
     const { frame, viewFrame } = frameOf(t, width, height)
+    const vp = viewportFromFrame(viewFrame, width, height)
+    const satellite = background && typeof background.acquire === 'function'
+      ? background.acquire(vp.scale)
+      : null
+    const baseKey = [
+      width, height, viewFrame.centerLon, viewFrame.centerLat, viewFrame.spanLon, viewFrame.spanLat,
+      basemap ? 'vector' : 'none', satellite ? `${satellite.src}:${satellite.naturalWidth}` : 'no-sat', places.length,
+    ].join('|')
+    let base = baseRef.current
+    if (base.key !== baseKey || !base.canvas) {
+      const baked = document.createElement('canvas')
+      baked.width = width
+      baked.height = height
+      drawF13Base(baked.getContext('2d'), vp, basemap, { satelliteImage: satellite, places })
+      base = { key: baseKey, canvas: baked }
+      baseRef.current = base
+    }
     renderF13Frame(ctx, {
       width,
       height,
       frame,
       viewFrame,
       basemap,
+      baseCanvas: base.canvas,
       icons,
       tail,
       frameIndex: Math.round(t * fps),
       fps,
     })
-  }, [elapsed, duration, season, frameOf, basemap, icons, tail, fps])
+  }, [elapsed, duration, season, frameOf, basemap, icons, tail, fps, places, background, bgTick])
 
   const togglePlay = useCallback(() => {
     if (!season) return
@@ -197,8 +262,9 @@ export default function F13AnimationPanel({ storms, basemap, onClose }) {
   }, [season, tail, seek])
 
   /**
-   * 导出 WebM：离屏画布按 fps 逐帧重画 → captureStream(0) + requestFrame 手动推帧，
-   * 整段录制压进固定 2 秒的实时窗口，1080p 长片也不会因为实时渲染跟不上而丢帧。
+   * 导出 WebM：先按目标分辨率烘焙一次底图，再以真实帧间隔绘制并 requestFrame。
+   * MediaRecorder 按采样时刻写时间戳；旧实现把整段帧一次性推完，成片会被压成几秒快放。
+   * 实时推帧使输出时长与界面标注一致（30 fps 的 53 秒成片需要约 53 秒录制）。
    */
   const exportWebm = useCallback(async () => {
     if (!season || exporting) return
@@ -218,23 +284,40 @@ export default function F13AnimationPanel({ storms, basemap, onClose }) {
     let stream = null
     try {
       const iconMap = await loadAllIcons()
+      let placeList = places
+      if (!placeList.length) placeList = await loadPlaces().catch(() => [])
       const canvas = document.createElement('canvas')
       canvas.width = width
       canvas.height = height
       const ctx = canvas.getContext('2d')
+      const { viewFrame } = frameOf(0, width, height)
+      const vp = viewportFromFrame(viewFrame, width, height)
+      const satellite = background && typeof background.ensure === 'function'
+        ? await background.ensure(vp.scale).catch(() => null)
+        : null
+      const baked = document.createElement('canvas')
+      baked.width = width
+      baked.height = height
+      drawF13Base(baked.getContext('2d'), vp, basemap, { satelliteImage: satellite, places: placeList })
+      if (cancelRef.current) {
+        setNote('已取消导出')
+        return
+      }
+
       const totalFrames = Math.max(1, Math.round(duration * fps))
       const drawFrame = (index) => {
         const t = Math.min(duration, index / fps)
-        const { frame, viewFrame } = frameOf(t, width, height)
-        renderF13Frame(ctx, { width, height, frame, viewFrame, basemap, icons: iconMap, tail, frameIndex: index, fps })
+        const { frame } = frameOf(t, width, height)
+        renderF13Frame(ctx, {
+          width, height, frame, viewFrame, basemap, baseCanvas: baked, icons: iconMap, tail, frameIndex: index, fps,
+        })
       }
-
+      const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
       drawFrame(0)
-      // 先录出足够多的块，再开手动推帧；FALLBACK_MS 只是老浏览器的兜底
       stream = canvas.captureStream(0)
       const track = stream.getVideoTracks()[0]
-      const FALLBACK_MS = 1000 / Math.min(fps, 30)
-      const bitrate = Math.round(Math.min(40e6, Math.max(6e6, width * height * fps * 0.12)))
+      const frameMs = 1000 / fps
+      const bitrate = Math.round(Math.min(50e6, Math.max(8e6, width * height * fps * 0.16)))
       recorder = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: bitrate })
       const chunks = []
       recorder.ondataavailable = (event) => {
@@ -246,32 +329,38 @@ export default function F13AnimationPanel({ storms, basemap, onClose }) {
       recorder.start()
       setExporting({ progress: 0.02, prepared: true })
 
-      const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
       if (typeof track.requestFrame === 'function') {
+        const startedAt = performance.now()
         for (let index = 0; index < totalFrames; index++) {
+          const wait = startedAt + index * frameMs - performance.now()
+          if (wait > 0.5) await sleep(wait)
           if (cancelRef.current) break
           drawFrame(index)
           track.requestFrame()
-          // 每 8 帧让出一次事件循环：预览进度、响应取消
-          if (index % 8 === 0) {
+          if (index % 4 === 0) {
             setExporting({ progress: 0.02 + (0.96 * index) / totalFrames, prepared: true })
-            await sleep(0)
           }
+        }
+        if (!cancelRef.current) {
+          await sleep(frameMs)
+          setExporting({ progress: 0.99, prepared: true })
         }
       } else {
         for (let index = 0; index < totalFrames; index++) {
           if (cancelRef.current) break
           drawFrame(index)
-          await sleep(FALLBACK_MS)
-          if (index % 8 === 0) setExporting({ progress: 0.02 + (0.96 * index) / totalFrames, prepared: true })
+          await sleep(frameMs)
+          if (index % 4 === 0) setExporting({ progress: 0.02 + (0.96 * index) / totalFrames, prepared: true })
         }
       }
-      await sleep(300)
+      await sleep(160)
       recorder.stop()
       await stopped
       if (!cancelRef.current && chunks.length) {
         const blob = new Blob(chunks, { type: 'video/webm' })
-        const base = storms.length === 1 && storms[0].name ? storms[0].name : '气旋季'
+        const base = seasonStorms.length === 1 && seasonStorms[0].name
+          ? seasonStorms[0].name
+          : `气旋季_${activeGroup?.key || ''}`
         downloadBlob(
           `${safeFileName(base || '气旋季', '气旋季')}_${timestampSlug()}_f13.webm`,
           blob,
@@ -297,7 +386,7 @@ export default function F13AnimationPanel({ storms, basemap, onClose }) {
       if (stream) stream.getTracks().forEach((item) => item.stop())
       setExporting(null)
     }
-  }, [season, exporting, size, duration, fps, frameOf, basemap, tail, storms])
+  }, [season, exporting, size, duration, fps, frameOf, basemap, tail, seasonStorms, places, background, activeGroup])
 
   const cancelExport = useCallback(() => {
     cancelRef.current = true
@@ -334,11 +423,11 @@ export default function F13AnimationPanel({ storms, basemap, onClose }) {
         if (event.target === event.currentTarget && !exporting) onClose()
       }}
     >
-      <div className="modal modal-anim" role="dialog" aria-label="F13 风格路径动画">
+      <div className="modal modal-anim" role="dialog" aria-label="气旋季动画（F13 风格）">
         <header className="modal-head">
-          <h2>F13 风格动画</h2>
+          <h2>气旋季动画</h2>
           <span className="anim-note">
-            {storms.length} 条路径 · {season ? `${season.season.days} 天 · ${duration.toFixed(1)} 秒` : '暂无可用时间'}
+            {season ? `${activeGroup?.label || ''} 风季 · ${seasonStorms.length} 条有效路径 · ${Number(season.season.days.toFixed(1))} 天 · ${duration.toFixed(1)} 秒` : '暂无可用时间'}
           </span>
         </header>
 
@@ -347,7 +436,7 @@ export default function F13AnimationPanel({ storms, basemap, onClose }) {
             <div className="empty-state">
               <p className="empty-title">没有可播放的时间范围</p>
               <p className="empty-desc">
-                所选路径里至少要有一个带时间、且达到热带风暴强度的报点，才能生成气旋季动画。
+                工程里至少要有一条带有效报点的路径，才能生成气旋季动画。空路径不会计入片长或路径数。
               </p>
             </div>
           ) : (
@@ -382,6 +471,20 @@ export default function F13AnimationPanel({ storms, basemap, onClose }) {
               </div>
 
               <div className="anim-options">
+                <label>
+                  风季
+                  <select
+                    value={activeGroup?.key || ''}
+                    onChange={(event) => setSeasonKey(event.target.value)}
+                    disabled={!!exporting}
+                  >
+                    {groups.map((group) => (
+                      <option key={group.key} value={group.key}>
+                        {group.label}（{group.storms.length} 条）
+                      </option>
+                    ))}
+                  </select>
+                </label>
                 <label>
                   节奏
                   <select
@@ -449,7 +552,7 @@ export default function F13AnimationPanel({ storms, basemap, onClose }) {
               ? exporting.prepared
                 ? `正在渲染… ${Math.round(exporting.progress * 100)}%`
                 : '正在准备图标与画面…'
-              : note || '提示：空格键播放 / 暂停；片头 1 秒、片尾 3 秒为定格'}
+              : note || '提示：空格键播放 / 暂停；整季轨迹保留，片头 1 秒、片尾 3 秒为定格'}
           </span>
           <div className="spacer" />
           {exporting ? (

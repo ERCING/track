@@ -6,20 +6,20 @@
  * 强度平滑过渡、累计 ACE、取景范围——由 components/F13AnimationPanel.jsx 只负责把这些状态画出来。
  *
  * 时间轴由季节主轴和片头/片尾两段停留拼成：
- *   片头（leadHold）        标题与日期环淡入，地图停在季节起点
- *   主轴（mainDuration）    从当年 1 月 1 日线性推进到次年 1 月 1 日；每天的成片时长由
- *                          daySeconds 决定（主轴 = 季节天数 × daySeconds，再按帧长取整）
+ *   片头（leadHold）        首帧定格，先交代第一场气旋与日期
+ *   主轴（mainDuration）    从本季首个报点线性推进到最后一个报点；每天的成片时长由
+ *                          daySeconds 决定（主轴 = 实际跨度 × daySeconds，再按帧长取整）
  *   片尾（tailHold）        季节末帧定格，峰值摘要与 ACE 台账淡入
  *
- * 多条路径并存时，帧里最多有 maxActive 条「活跃」路径（最近有报点、且处于 TS 及以上的）；
- * 其余路径只画已经划过的淡色历史轨迹。镜头按所有活跃路径的包围盒平滑靠拢。
+ * 多条路径并存时，帧里最多有 maxActive 条「活跃」路径带图标移动（包括低压、扰动与
+ * 温带残余）；所有已经开始的路径都以强度分色的轨迹留在图上，直到本季结束。
  *
  * 经度约定：数据里的经度可能是 -180..180，也可能是 0..360（例如 190 = 170°W），
  * 本模块一律先换算成 0..360 的「铺平」值再比较，最后交给 draw.js 的 wrapLon 投影。
  */
 
 import { buildTimeline, parseTimeMs, sceneAtTime } from './animation.js'
-import { ICON_LEVELS } from './storm-icons.js'
+import { ICON_LEVELS, iconKeyFor } from './storm-icons.js'
 import { normalizeLon } from './projection.js'
 
 /** 帧率候选（导出用；预览跟随屏幕刷新） */
@@ -31,11 +31,15 @@ export const F13_SIZE_OPTIONS = [
   { width: 1920, height: 1080, label: '1080p' },
 ]
 
-/** 节奏候选：1 天风暴时间对应多少秒成片 */
+/**
+ * 节奏候选：1 天风暴时间对应多少秒成片。
+ * 时间轴只覆盖本季实际有报点的时段（不再空转整年），默认 2.4 秒/天时，
+ * 一场十天左右的气旋约占 24 秒，半年的洋区风季约六分钟，接近参考成片的观看节奏。
+ */
 export const F13_TEMPO_OPTIONS = [
-  { daySeconds: 9.6, label: '慢速' },
-  { daySeconds: 4.8, label: '标准' },
-  { daySeconds: 2.4, label: '快速' },
+  { daySeconds: 4.8, label: '慢速' },
+  { daySeconds: 2.4, label: '标准' },
+  { daySeconds: 1.2, label: '快速' },
 ]
 
 export const F13_DEFAULTS = {
@@ -48,12 +52,12 @@ export const F13_DEFAULTS = {
   /** 报点之间的最大间隔：超过它就不再把空缺时段画成直线 */
   maxGapHours: 24,
   fps: 30,
-  daySeconds: 4.8,
+  daySeconds: 2.4,
   width: 1920,
   height: 1080,
-  /** 同时出现在画面上的活跃气旋上限 */
-  maxActive: 3,
-  /** 已经结束的路径在成片里再保留多久小时 */
+  /** 同时出现在画面上的活跃气旋上限（参考片会同时保留多个扰动、低压与命名风暴） */
+  maxActive: 6,
+  /** 已经结束的路径图标在成片里再保留多少小时；轨迹本身整季保留 */
   holdHours: 36,
 }
 
@@ -95,7 +99,6 @@ const LON_SPAN_EPS = 1e-6
 
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value))
 const lerp = (a, b, f) => a + (b - a) * f
-const DEG = Math.PI / 180
 
 export function smoothstep(edge0, edge1, x) {
   if (edge1 === edge0) return x < edge0 ? 0 : 1
@@ -130,21 +133,49 @@ export function monthLength(year, month) {
   return MONTH_DAYS[month]
 }
 
-/** 季节的起止：统一用「首条路径所在年 1 月 1 日 → 末条路径所在年 次年 1 月 1 日」的 UTC 区间 */
+/**
+ * 本季的播放窗口：从第一条有效报点到最后一个有效报点。
+ * 旧实现把首尾年份的 1 月 1 日之间全部铺进主轴，单条 20 天的路径也会空转一整年，
+ * 混入另一风季后更会膨胀到数年；成片应只跟随实际有数据的时间段。
+ */
 export function seasonWindow(storms) {
   const timeline = buildTimeline(storms)
   if (!timeline) return null
-  const startYear = new Date(timeline.start).getUTCFullYear()
-  const endYear = new Date(timeline.end).getUTCFullYear()
-  const startMs = Date.UTC(startYear, 0, 1)
-  const endMs = Date.UTC(endYear + 1, 0, 1)
+  const startMs = timeline.start
+  const endMs = timeline.end
   return {
-    startYear,
-    endYear,
+    startYear: new Date(startMs).getUTCFullYear(),
+    endYear: new Date(endMs).getUTCFullYear(),
     startMs,
     endMs,
-    days: Math.round((endMs - startMs) / 86400000),
+    days: (endMs - startMs) / 86400000,
   }
+}
+
+/** 风暴所属风季：优先用数据里的 season，缺失时退回首个有效报点的年份 */
+export function seasonKeyOf(storm) {
+  const label = storm && storm.season != null ? String(storm.season).trim() : ''
+  if (label) return label
+  const prepared = preparedStorm(storm)
+  return prepared.start === null ? '' : String(new Date(prepared.start).getUTCFullYear())
+}
+
+/**
+ * 按风季分组，只保留至少有一个有效报点的路径。面板用它让用户选择要看哪一季，
+ * 避免把不同年份的工程数据误当成同一条连续风季。
+ */
+export function groupStormsBySeason(storms) {
+  const groups = new Map()
+  for (const storm of storms || []) {
+    const prepared = preparedStorm(storm)
+    if (!prepared.entries.length) continue
+    const key = seasonKeyOf(storm)
+    if (!groups.has(key)) groups.set(key, [])
+    groups.get(key).push(storm)
+  }
+  return [...groups.entries()]
+    .sort((a, b) => b[0].localeCompare(a[0], undefined, { numeric: true }))
+    .map(([key, list]) => ({ key, label: key, storms: list }))
 }
 
 /** 日期环用的日历信息 */
@@ -330,8 +361,10 @@ export function unionBounds(list) {
     const maxLon = finite(raw.maxLon)
     if (minLat === null || maxLat === null || minLon === null || maxLon === null) continue
     const lo = flattenLon(minLon)
-    // 允许中央子午线向西回绕：铺平后的 hi 可以 > 360 或 < lo
-    const hi = lo + ((((maxLon - minLon) % 360) + 360) % 360 || 0)
+    // 允许中央子午线向西回绕：铺平后的 hi 可以 > 360；全球框的 360° 跨度不能被取模成 0
+    const rawDiff = maxLon - minLon
+    const fullCircle = Math.abs(rawDiff) >= 360 - LON_SPAN_EPS
+    const hi = lo + (fullCircle ? 360 : (((rawDiff % 360) + 360) % 360))
     if (!out) {
       out = { minLat, maxLat, minLon: lo, maxLon: hi }
     } else {
@@ -399,14 +432,22 @@ export function fitBounds(a, b, viewAspect, { pad = 1.25, minSpan = 24, refLon =
     // 中心按参考经度归位，使内容落在参考经度附近（跨 180° 的洋区不被拆成两段）
     center0 = refLon + normalizeDelta(center0 - refLon)
   }
-  const spanLon = Math.max(minSpan, spanLonRaw * pad)
-  const lo = spanLonRaw >= 360 ? plainLo : center0 - spanLon / 2
-  let spanLat = Math.max(minSpan, (merged.maxLat - merged.minLat) * pad)
-  // 经度跨度还要容下「高度按经度比例算」的部分（取两向缩放的小者，保证全部可见）
-  const needLon = spanLat * viewAspect
-  if (spanLon < needLon) spanLat = spanLon / viewAspect
-  const centerLon = refLonNote(lo + spanLon / 2)
-  const centerLat = clamp((merged.maxLat + merged.minLat) / 2, -60, 60)
+  // 先按内容留白，再把较短的一边补到画布宽高比；返回的跨度就是最终可见跨度。
+  const fitLon = spanLonRaw >= 360 ? 360 : Math.max(minSpan, spanLonRaw * pad)
+  const fitLat = Math.max(minSpan, (merged.maxLat - merged.minLat) * pad)
+  let spanLon = fitLon
+  let spanLat = fitLat
+  if (fitLon / fitLat < viewAspect) spanLon = fitLat * viewAspect
+  else spanLat = fitLon / viewAspect
+  if (spanLonRaw >= 360) {
+    spanLon = 360
+    spanLat = 360 / viewAspect
+  }
+  const centerLon = refLonNote(center0)
+  // 16:9 下要装下 360° 经度，纬度可见跨度会超过 180°；此时必须对称居中于赤道，
+  // 不能把倒置的上下界再交给 clamp（否则中心会跑到 -16°）。
+  const latLimit = 85 - spanLat / 2
+  const centerLat = latLimit <= 0 ? 0 : clamp((merged.maxLat + merged.minLat) / 2, -latLimit, latLimit)
   return {
     centerLon,
     centerLat,
@@ -425,36 +466,34 @@ function refLonNote(centerLon) {
 }
 
 /**
- * 视口参数 → createViewport 需要的 centerLon / centerLat / scale。
- * lc / κ 与 draw.js 里地图自带的标注保持一致：lon ∝ lc·(差角弧度)、lat ∝ κ·弧度，
- * κ = 1.55 时纬线网格的间距与实际比例基本吻合。取两向缩放的小者，保证全部内容可见。
+ * 视口参数 → createViewport 需要的 centerLon / centerLat / scale（像素/度）。
+ * frame 的跨度已经是度数，直接 height/spanLat、width/spanLon 即可。
+ * 旧实现又乘了弧度换算，把每度像素数缩到约 1/57，整幅画面被放大成一小块陆地。
  */
-export function viewFromFrame(frame, width, height, { lc = DEG, kappa = 1.55 } = {}) {
+export function viewFromFrame(frame, width, height) {
   if (!frame) return null
-  const scaleLat = height / (frame.spanLat * kappa * DEG)
-  const scaleLon = width / (frame.spanLon * lc)
+  const scaleLat = height / Math.max(1e-9, frame.spanLat)
+  const scaleLon = width / Math.max(1e-9, frame.spanLon)
   return { centerLon: frame.centerLon, centerLat: frame.centerLat, scale: Math.min(scaleLat, scaleLon) }
 }
 
-/** 取景框在屏幕上的中心点像素坐标（用于让镜头以气旋为中心而不是画布中心） */
+/** 取景框中心在屏幕上的像素坐标 */
 export function frameCenterPixel(frame, width, height) {
   const vp = viewFromFrame(frame, width, height)
   if (!vp) return { x: width / 2, y: height / 2 }
-  const half = (360 / vp.scale) / 2
-  const dx = normalizeDelta(vp.centerLon - frame.centerLon)
   return {
-    x: width / 2 - (dx / (half * 2)) * width,
-    y: height / 2,
+    x: width / 2 + normalizeDelta(frame.centerLon - vp.centerLon) * vp.scale,
+    y: height / 2 + (vp.centerLat - frame.centerLat) * vp.scale,
   }
 }
 
 /* ------------------------------------------------------------------ 活跃路径 */
 
 /**
- * 挑选 t 时刻的活跃路径。
- * 活跃 = 已经开始、尚未结束（结束后 holdHours 内仍算），且最近一次报点处于 TS 及以上。
- * 按「最近一次 ≥ TS 的报点时间」从新到旧排序，取前 maxActive 条；
- * 若一条都没有（两场风暴之间），取最近结束的那条（用于收尾镜头）。
+ * 挑选 t 时刻带图标的活跃路径。
+ * 活跃 = 已经开始、尚未结束（结束后 holdHours 内仍算）。参考片里不仅显示命名风暴，
+ * 扰动 L、低压 TD 与温带残余 EX 也都有自己的图标，因此不再用 TS 等级过滤。
+ * 按最近一次报点时间从新到旧排序，取前 maxActive 条；两场风暴之间保留最近结束的一条。
  */
 export function activeStorms(storms, ms, { maxActive = F13_DEFAULTS.maxActive, holdHours = F13_DEFAULTS.holdHours } = {}) {
   const holdMs = holdHours * 3600000
@@ -464,11 +503,9 @@ export function activeStorms(storms, ms, { maxActive = F13_DEFAULTS.maxActive, h
   for (const storm of storms || []) {
     const prepared = preparedStorm(storm)
     if (!prepared.entries.length || prepared.start > ms) continue
-    // 路径结束后在画面上再停留 holdHours，之后彻底收场（否则一旦有过风暴，
-    // 最早的路径会被「最近结束」逻辑一直挂到季末）
     if (prepared.end <= ms - holdMs) continue
     if (prepared.end <= ms) {
-      if (ms - prepared.end <= holdMs && prepared.end > recentEndedAt && prepared.peakRank >= 1) {
+      if (prepared.end > recentEndedAt) {
         recentEndedAt = prepared.end
         recentEnded = storm
       }
@@ -479,9 +516,9 @@ export function activeStorms(storms, ms, { maxActive = F13_DEFAULTS.maxActive, h
     for (const entry of prepared.entries) {
       if (entry.t > ms) break
       lastT = entry.t
-      lastRank = INTENSITY_RANK[entry.point.intensity] ?? 0
+      lastRank = Math.max(INTENSITY_RANK[entry.point.intensity] ?? 0, 0)
     }
-    if (lastRank >= 1) live.push({ storm, lastT, lastRank })
+    live.push({ storm, lastT, lastRank })
   }
   live.sort((a, b) => b.lastT - a.lastT || b.lastRank - a.lastRank)
   const picked = live.slice(0, Math.max(1, maxActive)).map((item) => item.storm)
@@ -542,21 +579,33 @@ export function sampleStorm(storm, ms, {
   const rank0 = before ? (INTENSITY_RANK[before.intensity] ?? 0) : 0
   let rank = rank0
   let toNext = 0
+  let fromKey = before ? iconKeyFor(before) : 'TD'
+  let toKey = fromKey
+  let iconKey = fromKey
+  let intensity = RANK_INTENSITY[clamp(Math.round(rank), 0, 6)]
   if (after) {
     const span = after.t - beforeT
     const f = span > 0 ? clamp((ms - beforeT) / span, 0, 1) : 0
-    const rank1 = INTENSITY_RANK[after.point.intensity] ?? 0
-    rank = lerp(rank0, rank1, f)
-    // 等级交叉淡入：在新等级的门槛（小数强度 x.5）附近让旧图标淡出、新图标淡入
-    const floorRank = Math.floor(rank)
-    const frac = rank - floorRank
-    toNext = frac > 0.5 ? clamp((frac - 0.5) / 0.5, 0, 1) : 0
+    const beforeType = before?.type || 'TC'
+    const afterType = after.point.type || 'TC'
+    if (beforeType === 'TC' && afterType === 'TC') {
+      // 热带气旋内部：小数强度在相邻报点之间平滑，过半级时交叉淡入下一档图标
+      const rank1 = INTENSITY_RANK[after.point.intensity] ?? 0
+      rank = lerp(rank0, rank1, f)
+      const floorRank = Math.floor(rank)
+      const frac = rank - floorRank
+      toNext = frac > 0.5 ? clamp((frac - 0.5) / 0.5, 0, 1) : 0
+      fromKey = RANK_INTENSITY[clamp(floorRank, 0, 6)]
+      toKey = floorRank >= 6 ? fromKey : RANK_INTENSITY[Math.min(6, floorRank + 1)]
+      iconKey = toNext >= 0.5 ? toKey : fromKey
+      intensity = RANK_INTENSITY[clamp(Math.round(rank), 0, 6)]
+    } else {
+      // 性质切换（扰动 L / 低压 / 副热带 / 温带 EX 等）：两枚真实图标按进度交叉淡入
+      toKey = iconKeyFor(after.point)
+      toNext = fromKey === toKey ? 0 : smoothstep(0.3, 0.7, f)
+      iconKey = toNext >= 0.5 ? toKey : fromKey
+    }
   }
-  const fromRank = Math.floor(rank)
-  const toRank = Math.min(6, fromRank + 1)
-  const fromKey = RANK_INTENSITY[clamp(fromRank, 0, 6)]
-  const toKey = fromRank >= 6 ? fromKey : RANK_INTENSITY[toRank]
-  const intensity = RANK_INTENSITY[clamp(Math.round(rank), 0, 6)]
 
   // 尾迹：从 tailStart 之前的那一个报点开始，到已经发生的最后一个报点为止
   const tailStart = ms - tailWindowHours * 3600000
@@ -585,7 +634,8 @@ export function sampleStorm(storm, ms, {
     points: visible,
     head,
     intensity,
-    iconKey: intensity,
+    iconKey,
+    type: head.type,
     rank,
     rank01: clamp(rank / 6, 0, 1),
     glide: { from: fromKey, to: toKey, toNext },
@@ -595,7 +645,7 @@ export function sampleStorm(storm, ms, {
     startedAt: prepared.start,
     endedAt: prepared.end,
     ended: prepared.end <= ms,
-    fade: smoothstep(0, 1, clamp((ms - prepared.start) / 3600000, 0, 1)),
+    fade: 1,
   }
 }
 
@@ -664,21 +714,29 @@ export function seasonFinished(season, t) {
  */
 export function seasonFrame(storms, season, t, options = {}) {
   const empty = {
-    t, ms: null, cal: null, samples: [], main: null, ace: 0,
+    t, ms: null, cal: null, samples: [], tracks: [], main: null, ace: 0,
     lead01: 0, title01: 1, tail01: 0, ledger01: 0, ended: false,
   }
   if (!season) return empty
   const ms = seasonTimeAt(season, t)
   const cal = calendarInfo(ms)
+  const active = new Set(activeStorms(storms, ms, options))
   const samples = []
-  for (const storm of activeStorms(storms, ms, options)) {
+  const tracks = []
+  for (const storm of storms || []) {
+    const prepared = preparedStorm(storm)
+    if (!prepared.entries.length || prepared.start > ms) continue
     const sample = sampleStorm(storm, ms, options)
-    if (sample) samples.push(sample)
+    if (!sample) continue
+    // 每条已经开始的路径都留下完整已走轨迹；只有仍活跃的才带图标与标签。
+    tracks.push(sample)
+    if (active.has(storm)) samples.push(sample)
   }
   let main = null
+  const score = (sample) => (['TC', 'ST'].includes(sample.head.type) ? sample.rank : -1)
   for (const sample of samples) {
     if (!main) main = sample
-    else if (sample.rank > main.rank) main = sample
+    else if (score(sample) > score(main)) main = sample
   }
   const tailStart = season.leadHold + season.mainDuration
   return {
@@ -686,9 +744,11 @@ export function seasonFrame(storms, season, t, options = {}) {
     ms,
     cal,
     samples,
+    tracks,
     main,
     ace: totalAceAt(storms, ms),
-    lead01: smoothstep(0, Math.max(0.2, season.leadHold * 0.7), t),
+    // 片头是完整首帧的定格（不是从空白淡入），否则预览停在 0 秒时看不到任何 HUD。
+    lead01: 1,
     title01: 1 - smoothstep(tailStart + 0.2, season.duration, t),
     tail01: smoothstep(tailStart, tailStart + 0.8, t),
     ledger01: smoothstep(tailStart, tailStart + 1.2, t),

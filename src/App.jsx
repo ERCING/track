@@ -1427,7 +1427,7 @@ export default function App() {
       )}
 
       {f13Open && (
-        <F13AnimationPanel storms={exportStorms} basemap={basemap} onClose={() => setF13Open(false)} />
+        <F13AnimationPanel storms={exportStorms} basemap={basemap} background={background} onClose={() => setF13Open(false)} />
       )}
     </div>
   )
